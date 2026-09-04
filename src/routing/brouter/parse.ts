@@ -56,11 +56,11 @@ function parseSegments(messages: unknown, coordinates: Position[]): RouteSegment
 
   // Row 0 is the column header.
   for (let i = 1; i < messages.length; i++) {
-    const row = messages[i]
+    const row: unknown = messages[i]
     if (!Array.isArray(row)) continue
     const distance = Number(row[COL_DISTANCE])
-    const tags = parseWayTags(String(row[COL_WAY_TAGS] ?? ''))
     if (!Number.isFinite(distance)) continue
+    const tags = parseWayTags(String(row[COL_WAY_TAGS] ?? ''))
 
     while (cursor < cum.length - 1 && cum[cursor]! < travelled) cursor++
     segments.push({ startIndex: cursor, distance, tags })

@@ -95,7 +95,7 @@ export function StatsPanel() {
 function RoadMix({ tags }: { tags: WayTagBreakdown }) {
   const total = tags.taggedMetres
   if (!total) return null
-  const rows = (Object.entries(tags.roadClass) as Array<[string, number]>)
+  const rows = Object.entries(tags.roadClass)
     .filter(([, v]) => v / total > 0.01)
     .sort((a, b) => b[1] - a[1])
 

@@ -236,7 +236,8 @@ const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
 function timeOf(json: unknown): string {
   const props = (json as { features?: Array<{ properties?: Record<string, unknown> }> })
     ?.features?.[0]?.properties
-  return String(props?.['total-time'] ?? '')
+  const value = props?.['total-time']
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
 }
 
 function isAbort(err: unknown): boolean {

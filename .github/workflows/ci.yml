@@ -15,6 +15,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm run test
       - run: npm run build
+
+      # The offline e2e stubs BRouter and the tile server, so it is hermetic and
+      # cheap enough to run on every commit — unlike live-verify.yml, which hits
+      # a free public service and stays on demand.
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - run: node test/e2e/planner.e2e.mjs

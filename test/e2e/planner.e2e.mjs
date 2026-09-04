@@ -136,7 +136,12 @@ function responseFor(line, maxSpeed) {
   }
 }
 
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'] })
+// Let Playwright find its own browser by default so this runs on a stock CI
+// runner; CHROMIUM_PATH covers sandboxes that ship one at a fixed location.
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH || undefined,
+  args: ['--no-sandbox'],
+})
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
 
 const errors = []

@@ -104,7 +104,7 @@ export function MapView() {
         store.current.insertWaypoint(leg, up.lngLat.lng, up.lngLat.lat)
       }
       instance.on('mousemove', onMove)
-      instance.once('mouseup', onUp)
+      void instance.once('mouseup', onUp)
     }
 
     return () => {
@@ -157,7 +157,7 @@ export function MapView() {
 
   const route = usePlanner((s) => s.route)
   useEffect(() => {
-    const source = map.current?.getSource(ROUTE_SOURCE) as maplibregl.GeoJSONSource | undefined
+    const source = map.current?.getSource<maplibregl.GeoJSONSource>(ROUTE_SOURCE)
     if (!source) return
     source.setData(
       route
@@ -192,7 +192,7 @@ export function MapView() {
   const candidates = usePlanner((s) => s.generation.candidates)
   useEffect(() => {
     const instance = map.current
-    const source = instance?.getSource(CANDIDATE_SOURCE) as maplibregl.GeoJSONSource | undefined
+    const source = instance?.getSource<maplibregl.GeoJSONSource>(CANDIDATE_SOURCE)
     if (!source) return
     const colours = ['#8338ec', '#3a86ff', '#06d6a0']
     source.setData({
