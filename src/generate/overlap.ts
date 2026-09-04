@@ -1,5 +1,5 @@
 import type { Position } from '../types'
-import { enclosedArea, lineLength, projector, pointSegmentDistSq, resample, segmentsIntersect } from '../analysis/geo'
+import { enclosedArea, lineLength, projector, resample, segmentsIntersect } from '../analysis/geo'
 
 /**
  * A generated loop can be the right length, on the right roads, and still be a
@@ -133,13 +133,4 @@ function countSelfIntersections(pts: Array<[number, number]>, skip: number): num
     }
   }
   return count
-}
-
-/** Exposed for tests: how close a point comes to a polyline, in metres. */
-export function distanceToLine(p: [number, number], line: Array<[number, number]>): number {
-  let best = Infinity
-  for (let i = 1; i < line.length; i++) {
-    best = Math.min(best, pointSegmentDistSq(p, line[i - 1]!, line[i]!))
-  }
-  return Math.sqrt(best)
 }

@@ -107,16 +107,16 @@ interface Seed {
 }
 
 /**
- * Diversity comes from three skeletons crossed with two BRouter alternatives
- * rather than from six sets of randomly invented waypoints — same candidate
- * count, more genuinely different rides.
+ * Diversity comes from four skeletons crossed with rotations and two BRouter
+ * alternatives rather than from six sets of randomly invented waypoints — same
+ * candidate count, more genuinely different rides.
  */
 export function buildSeeds(req: RoundTripRequest): Seed[] {
   const count = req.candidateCount ?? DEFAULT_CANDIDATES
   const rotations = baseRotations(req.direction)
   const seeds: Seed[] = []
 
-  for (let i = 0; seeds.length < count; i++) {
+  for (let i = 0; i < count; i++) {
     const skeleton = SKELETONS[i % SKELETONS.length]!
     const rotation = rotations[Math.floor(i / SKELETONS.length) % rotations.length]!
     const alternativeIdx = (Math.floor(i / (SKELETONS.length * rotations.length)) % 2) as 0 | 1
@@ -128,9 +128,8 @@ export function buildSeeds(req: RoundTripRequest): Seed[] {
       rotation,
       alternativeIdx,
     })
-    if (i > count * 4) break
   }
-  return seeds.slice(0, count)
+  return seeds
 }
 
 /**

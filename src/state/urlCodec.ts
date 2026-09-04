@@ -14,7 +14,6 @@ interface Payload {
   w: number[]
   n?: (string | 0)[]
   c: [number, number, number, number, number, number]
-  t?: number
 }
 
 const SCALE = 1e5

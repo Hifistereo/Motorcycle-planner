@@ -1,5 +1,5 @@
 import type { Position, RouteResult, RouteSegment } from '../../types'
-import { cumulativeDistances } from '../../analysis/geo'
+import { cumulativeDistances, lineLength } from '../../analysis/geo'
 
 /**
  * BRouter's `messages` table, one row per stretch of route sharing the same OSM
@@ -32,7 +32,7 @@ export function parseBRouterGeoJson(json: unknown): RouteResult {
   }
 
   const props = feature.properties ?? {}
-  const distance = numeric(props['track-length']) ?? geometryLength(coordinates)
+  const distance = numeric(props['track-length']) ?? lineLength(coordinates)
   const duration = numeric(props['total-time'])
   const ascend = numeric(props['filtered ascend'])
 
@@ -42,7 +42,6 @@ export function parseBRouterGeoJson(json: unknown): RouteResult {
     ...(duration !== undefined ? { duration } : {}),
     ...(ascend !== undefined ? { ascend } : {}),
     segments: parseSegments(props['messages'], coordinates),
-    raw: props,
   }
 }
 
@@ -79,11 +78,6 @@ export function parseWayTags(raw: string): Record<string, string> {
     tags[token.slice(0, eq)] = token.slice(eq + 1)
   }
   return tags
-}
-
-function geometryLength(coords: Position[]): number {
-  const cum = cumulativeDistances(coords)
-  return cum[cum.length - 1] ?? 0
 }
 
 function numeric(v: unknown): number | undefined {

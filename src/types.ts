@@ -23,8 +23,6 @@ export interface RouteResult {
    * Empty when the server did not return a `messages` block.
    */
   segments: RouteSegment[]
-  /** Raw properties, kept for debugging and for fields we do not model yet. */
-  raw?: Record<string, unknown>
 }
 
 /** One BRouter message row: a stretch of route sharing the same OSM way tags. */

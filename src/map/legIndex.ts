@@ -24,7 +24,7 @@ export function legIndexAt(
   return Math.min(leg + 1, waypoints.length - 1)
 }
 
-export function nearestIndex(coords: Position[], target: Position): number {
+function nearestIndex(coords: Position[], target: Position): number {
   let best = 0
   let bestDist = Infinity
   for (let i = 0; i < coords.length; i++) {

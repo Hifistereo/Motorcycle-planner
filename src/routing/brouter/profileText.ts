@@ -2,5 +2,4 @@
 // server turns out not to support `profile:` parameter overrides.
 import motorcycleProfile from './motorcycle.brf?raw'
 
-export const MOTORCYCLE_PROFILE_NAME = 'motorcycle'
 export const MOTORCYCLE_PROFILE_TEXT: string = motorcycleProfile

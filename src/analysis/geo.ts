@@ -110,22 +110,6 @@ export function projector(ref: Position): (p: Position) => [number, number] {
   return (p) => [toRad(p[0] - ref[0]) * kx, toRad(p[1] - ref[1]) * EARTH_RADIUS_M]
 }
 
-/** Squared distance from point p to segment ab, all in projected metres. */
-export function pointSegmentDistSq(
-  p: [number, number],
-  a: [number, number],
-  b: [number, number],
-): number {
-  const dx = b[0] - a[0]
-  const dy = b[1] - a[1]
-  const lenSq = dx * dx + dy * dy
-  let t = lenSq === 0 ? 0 : ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq
-  t = Math.max(0, Math.min(1, t))
-  const ex = a[0] + t * dx - p[0]
-  const ey = a[1] + t * dy - p[1]
-  return ex * ex + ey * ey
-}
-
 /** True when segments ab and cd properly cross (shared endpoints do not count). */
 export function segmentsIntersect(
   a: [number, number],
@@ -155,17 +139,6 @@ export function enclosedArea(coords: Position[]): number {
     sum += p[0] * q[1] - q[0] * p[1]
   }
   return Math.abs(sum) / 2
-}
-
-/** Centroid of a set of positions, weighted equally. */
-export function centroid(coords: Position[]): Position {
-  let lon = 0
-  let lat = 0
-  for (const c of coords) {
-    lon += c[0]
-    lat += c[1]
-  }
-  return [lon / coords.length, lat / coords.length]
 }
 
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))

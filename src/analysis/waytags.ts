@@ -25,8 +25,6 @@ export interface WayTagBreakdown {
   roadClass: Record<RoadClass, number>
   /** Metres per surface class. */
   surface: Record<SurfaceClass, number>
-  /** Metres on tracks of each `tracktype=gradeN`, index 1..5. */
-  trackGrade: Record<number, number>
   /** Metres on ways whose `smoothness` is worse than `intermediate`. */
   roughMetres: number
   /** Metres covered by segments that carried tags at all. */
@@ -90,7 +88,6 @@ export function wayTagBreakdown(segments: RouteSegment[]): WayTagBreakdown {
       other: 0,
     },
     surface: { paved: 0, unpaved: 0, unknown: 0 },
-    trackGrade: {},
     roughMetres: 0,
     taggedMetres: 0,
     worstTrackGrade: 0,
@@ -104,10 +101,7 @@ export function wayTagBreakdown(segments: RouteSegment[]): WayTagBreakdown {
     breakdown.surface[surfaceClassOf(seg.tags)] += d
 
     const grade = trackGradeOf(seg.tags['tracktype'])
-    if (grade) {
-      breakdown.trackGrade[grade] = (breakdown.trackGrade[grade] ?? 0) + d
-      breakdown.worstTrackGrade = Math.max(breakdown.worstTrackGrade, grade)
-    }
+    if (grade) breakdown.worstTrackGrade = Math.max(breakdown.worstTrackGrade, grade)
     const smoothness = seg.tags['smoothness']
     if (smoothness && ROUGH_SMOOTHNESS.has(smoothness)) breakdown.roughMetres += d
   }

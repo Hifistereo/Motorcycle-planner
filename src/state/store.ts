@@ -56,7 +56,6 @@ interface PlannerState {
   setCriteria(patch: Partial<RouteCriteria>): void
   applyPreset(id: string): void
 
-  recalculate(): void
   generate(req: { targetDistanceM: number; direction: Direction }): Promise<void>
   acceptCandidate(id: string): void
   dismissCandidates(): void
@@ -190,10 +189,6 @@ export const usePlanner = create<PlannerState>((set, get) => {
       if (!preset) return
       set({ criteria: preset.criteria, presetId: preset.id })
       scheduleRoute()
-    },
-
-    recalculate() {
-      void runRoute()
     },
 
     async generate({ targetDistanceM, direction }) {

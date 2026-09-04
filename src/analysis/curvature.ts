@@ -133,7 +133,7 @@ export function curvatureMetrics(coords: Position[]): CurvatureMetrics {
  * Reference points come from riding-road norms: a motorway turns through well
  * under 50 deg/km, an alpine pass comfortably over 400.
  */
-export function twistinessScore(m: Omit<CurvatureMetrics, 'twistiness'>): number {
+function twistinessScore(m: Omit<CurvatureMetrics, 'twistiness'>): number {
   const score =
     0.35 * normalise(m.turnDegPerKm, 30, 450) +
     0.25 * normalise(m.cornersPerKm, 1, 14) +

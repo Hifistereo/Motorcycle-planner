@@ -106,8 +106,10 @@ export const PRESETS: Preset[] = [
   },
 ]
 
-export const DEFAULT_CRITERIA: RouteCriteria = PRESETS[2]!.criteria
-
 export function findPreset(id: string): Preset | undefined {
   return PRESETS.find((p) => p.id === id)
 }
+
+/** Named rather than indexed, so reordering PRESETS cannot change the default. */
+export const DEFAULT_CRITERIA: RouteCriteria =
+  findPreset('curvy')?.criteria ?? PRESETS[0]!.criteria
