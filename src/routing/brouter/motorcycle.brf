@@ -117,8 +117,11 @@ assign onewaypenalty
 
 # --- surface -------------------------------------------------------------
 
+# Only canonical lookup values may be named. BRouter normalises aliases before
+# the profile ever sees them (concrete:plates -> concrete, chipseal -> paved),
+# and naming an alias is a parse error, not a silent no-op.
 assign ispaved = or surface=paved or surface=asphalt or surface=concrete
-                 or surface=concrete:plates or surface=paving_stones surface=chipseal
+                 or surface=paving_stones or surface=sett surface=cobblestone
 
 assign isunpaved = or surface=unpaved or surface=gravel or surface=fine_gravel
                    or surface=compacted or surface=dirt or surface=earth
