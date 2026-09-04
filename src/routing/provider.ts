@@ -16,6 +16,12 @@ export interface RoutingProvider {
   route(req: RouteRequest): Promise<RouteResult>
   /** Resolved once the provider knows how it must talk to its server. */
   capabilities(): Promise<ProviderCapabilities>
+  /**
+   * Confirm against coordinates known to route that the server really honours
+   * the criteria being sent. Optional: a provider whose parameters cannot be
+   * silently ignored has nothing to check.
+   */
+  verifyProfileParams?(req: RouteRequest): Promise<boolean>
 }
 
 export interface ProviderCapabilities {
