@@ -6,7 +6,7 @@ import { wayTagBreakdown, surfaceClassOf, roadClassOf } from '../src/analysis/wa
 import { analyseRoute } from '../src/analysis'
 import { destination, haversine, resample, enclosedArea, angleDelta } from '../src/analysis/geo'
 import { legIndexAt } from '../src/map/legIndex'
-import { switchbackLine } from './fixtures/brouter'
+import { hairpinClimb, switchbackLine } from './fixtures/brouter'
 import type { Position, RouteSegment } from '../src/types'
 
 describe('geo', () => {
@@ -56,6 +56,35 @@ describe('elevation', () => {
     expect(m.ascent).toBeGreaterThan(400)
     expect(m.maxElevation).toBeGreaterThan(m.minElevation)
     expect(m.ascentPerKm).toBeGreaterThan(0)
+  })
+
+  it('measures gradient along the road, not across a hairpin', () => {
+    // The failure real data exposed: dividing rise by the straight-line
+    // distance between the ends of the window turns a gentle alpine climb into
+    // a cliff, because a hairpin folds 100 m of road into 20 m of separation.
+    // BRouter reported the Stelvio Pass at "max 83% gradient" because of it.
+    // 12 m radius bends: 100 m of road folds into about 25 m of open ground.
+    const hairpins = hairpinClimb([10.44, 46.52], 30, 200, 12, 500)
+    const m = elevationMetrics(hairpins)
+
+    expect(m.available).toBe(true)
+    expect(m.ascent).toBeGreaterThan(300)
+    // 500 m of climb over roughly 6.5 km of road is under 10%; anything in the
+    // tens of percent means the run length is being measured wrong.
+    expect(m.maxGradient, `max gradient was ${(m.maxGradient * 100).toFixed(0)}%`).toBeLessThan(0.25)
+    expect(m.avgGradient).toBeLessThan(0.15)
+  })
+
+  it('still reports a genuinely steep road as steep', () => {
+    // Guards the fix from the other side: a straight 20% ramp must not be
+    // flattened by measuring along the route.
+    const ramp: Position[] = []
+    for (let i = 0; i <= 100; i++) {
+      ramp.push([11 + i * 0.0002, 47, 500 + i * 3])
+    }
+    const m = elevationMetrics(ramp)
+    expect(m.maxGradient).toBeGreaterThan(0.1)
+    expect(m.maxGradient).toBeLessThan(0.4)
   })
 
   it('says so when the geometry has no elevation at all', () => {

@@ -156,3 +156,57 @@ export function switchbackLine(
   }
   return out
 }
+
+/**
+ * A stacked-hairpin climb, the geometry that breaks naive gradient maths.
+ *
+ * Unlike `switchbackLine`, the bends here are tight relative to the ~100 m
+ * window an elevation analysis measures over, and height rises smoothly with
+ * distance travelled. That combination is what real alpine passes look like,
+ * and what makes the difference between "rise over road distance" and "rise
+ * over the straight line between the window's ends" enormous: 100 m of road
+ * around one of these hairpins spans barely 25 m of open ground.
+ */
+export function hairpinClimb(
+  start: Position,
+  legs: number,
+  legM: number,
+  radius: number,
+  climbM: number,
+  baseElevation = 1200,
+): Position[] {
+  const mPerDegLat = 111_320
+  const mPerDegLon = 111_320 * Math.cos((start[1] * Math.PI) / 180)
+  const flat: Array<[number, number]> = []
+  let north = 0
+
+  for (let leg = 0; leg < legs; leg++) {
+    const east = leg % 2 === 0
+    for (let d = 0; d <= legM; d += 10) {
+      const x = east ? d : legM - d
+      flat.push([start[0] + x / mPerDegLon, start[1] + north / mPerDegLat])
+    }
+    const cx = east ? legM : 0
+    for (let a = 0; a <= 180; a += 10) {
+      const rad = (a * Math.PI) / 180
+      flat.push([
+        start[0] + (cx + (east ? 1 : -1) * radius * Math.sin(rad)) / mPerDegLon,
+        start[1] + (north + radius * (1 - Math.cos(rad))) / mPerDegLat,
+      ])
+    }
+    north += radius * 2
+  }
+
+  const cum = [0]
+  for (let i = 1; i < flat.length; i++) {
+    cum.push(
+      cum[i - 1]! +
+        Math.hypot(
+          (flat[i]![0] - flat[i - 1]![0]) * mPerDegLon,
+          (flat[i]![1] - flat[i - 1]![1]) * mPerDegLat,
+        ),
+    )
+  }
+  const total = cum[cum.length - 1]!
+  return flat.map(([lon, lat], i) => [lon, lat, baseElevation + (climbM * cum[i]!) / total])
+}

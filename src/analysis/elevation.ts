@@ -1,5 +1,5 @@
 import type { Position } from '../types'
-import { haversine, resample } from './geo'
+import { cumulativeDistances, resample } from './geo'
 
 export interface ElevationMetrics {
   /** True when the geometry carried elevation at all. */
@@ -54,19 +54,23 @@ export function elevationMetrics(coords: Position[]): ElevationMetrics {
   }
 
   const step = Math.max(1, Math.round(GRADIENT_WINDOW_M / (GRADIENT_WINDOW_M / 5)))
+  // Gradient is rise over distance *travelled*, not over the straight line
+  // between the window's ends. On a hairpin those differ by a factor of five,
+  // and dividing by the crow-flies distance reported the Stelvio Pass as an
+  // 83% climb.
+  const cum = cumulativeDistances(line)
   let maxGradient = 0
   let gradientSum = 0
   let gradientCount = 0
-  let length = 0
   for (let i = 0; i + step < line.length; i++) {
-    const run = haversine(line[i]!, line[i + step]!)
+    const run = cum[i + step]! - cum[i]!
     if (run < 1) continue
     const grade = Math.abs(elevations[i + step]! - elevations[i]!) / run
     maxGradient = Math.max(maxGradient, grade)
     gradientSum += grade
     gradientCount++
   }
-  for (let i = 1; i < line.length; i++) length += haversine(line[i - 1]!, line[i]!)
+  const length = cum[cum.length - 1]!
 
   const km = Math.max(length / 1000, 1e-6)
   return {

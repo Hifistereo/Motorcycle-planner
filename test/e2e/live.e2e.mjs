@@ -221,6 +221,9 @@ async function startPreview() {
  * is there, so indexing would silently read the wrong number.
  */
 async function readStats(page) {
+  // Keys are the label's text content ("Distance", "Twistiness"); the panel
+  // only uppercases them in CSS, so reading stats.DISTANCE quietly yields
+  // undefined and every derived number becomes 0.
   const stats = {}
   for (const el of await page.locator('.stat').all()) {
     stats[(await el.locator('.stat__label').textContent()).trim()] =
@@ -231,10 +234,25 @@ async function readStats(page) {
     detail[(await row.locator('dt').textContent()).trim()] =
       (await row.locator('dd').textContent()).trim()
   }
-  return { ...stats, detail, roadMix: await page.locator('.mix__row').allTextContents() }
+  // "motorway37%" -> { motorway: 37 }
+  const roadMix = {}
+  for (const row of await page.locator('.mix__row').all()) {
+    roadMix[(await row.locator('.mix__name').textContent()).trim()] = Number(
+      (await row.locator('.mix__value').textContent()).replace('%', ''),
+    )
+  }
+  return { ...stats, detail, roadMix }
 }
 
-const num = (s) => Number(String(s).replace(/[^0-9.\-]/g, ''))
+/**
+ * First number in a string. Stripping every non-digit instead glues separate
+ * figures together: "26 m up · max 3% gradient" became 263, which failed a
+ * "under 200 m of climb" check on a route that climbed 26 m.
+ */
+const num = (s) => {
+  const m = /-?\d+(?:\.\d+)?/.exec(String(s ?? ''))
+  return m ? Number(m[0]) : NaN
+}
 
 async function phaseB() {
   await mkdir(SHOT_DIR, { recursive: true })
@@ -290,8 +308,8 @@ async function phaseB() {
     degraded === 0 ? 'profile params accepted' : 'app fell back to profile uploads',
   )
 
-  const stelvioKm = num(stelvio.DISTANCE)
-  const stelvioTwist = num(stelvio.TWISTINESS)
+  const stelvioKm = num(stelvio['Distance'])
+  const stelvioTwist = num(stelvio['Twistiness'])
   const stelvioClimb = num(stelvio.detail['Climb'] ?? '0')
   const hairpins = num((stelvio.detail['Corners'] ?? '').split('·')[2] ?? '0')
 
@@ -313,7 +331,7 @@ async function phaseB() {
   await page.getByRole('button', { name: 'Fast', exact: true }).click()
   await page.waitForTimeout(9000)
   const flat = await readStats(page)
-  const flatTwist = num(flat.TWISTINESS)
+  const flatTwist = num(flat['Twistiness'])
   const flatClimb = num(flat.detail['Climb'] ?? '0')
 
   check('flat straight road scores low', flatTwist < 25, `twistiness ${flatTwist}/100, ${flat.detail['Turning']}`)
@@ -327,10 +345,21 @@ async function phaseB() {
   await page.getByRole('button', { name: 'Extra Curvy', exact: true }).click()
   await page.waitForTimeout(9000)
   const curvy = await readStats(page)
-  const curvyTwist = num(curvy.TWISTINESS)
+  const curvyTwist = num(curvy['Twistiness'])
+  const flatMotorway = flat.roadMix['motorway'] ?? 0
+  const curvyMotorway = curvy.roadMix['motorway'] ?? 0
+
+  // The road mix is the decisive evidence that criteria reach the router:
+  // twistiness can move by only a point or two on a network this flat, but
+  // "Avoid motorways" either took the motorway or it did not.
   check(
-    'switching preset re-routes onto twistier roads',
-    curvyTwist > flatTwist,
+    'Extra Curvy abandons the motorway Fast used',
+    flatMotorway > 10 && curvyMotorway < 2,
+    `motorway share ${flatMotorway}% under Fast -> ${curvyMotorway}% under Extra Curvy`,
+  )
+  check(
+    'switching preset does not make the route straighter',
+    curvyTwist >= flatTwist,
     `Fast ${flatTwist} -> Extra Curvy ${curvyTwist} on the same pair`,
   )
   await page.screenshot({ path: `${SHOT_DIR}/polder-curvy.png` })
