@@ -32,11 +32,14 @@ const EMPTY: ElevationMetrics = {
  */
 const GRADIENT_WINDOW_M = 100
 const ASCENT_NOISE_M = 2
+/** Resampled points spanning one gradient window. */
+const SAMPLES_PER_WINDOW = 5
+const SAMPLE_SPACING_M = GRADIENT_WINDOW_M / SAMPLES_PER_WINDOW
 
 export function elevationMetrics(coords: Position[]): ElevationMetrics {
   if (coords.length < 2 || coords.some((c) => c[2] === undefined)) return { ...EMPTY }
 
-  const line = resample(coords, GRADIENT_WINDOW_M / 5)
+  const line = resample(coords, SAMPLE_SPACING_M)
   const elevations = line.map((c) => c[2] as number)
 
   let ascent = 0
@@ -60,7 +63,10 @@ export function elevationMetrics(coords: Position[]): ElevationMetrics {
     }
   }
 
-  const step = Math.max(1, Math.round(GRADIENT_WINDOW_M / (GRADIENT_WINDOW_M / 5)))
+  // This used to be written out as GRADIENT_WINDOW_M / (GRADIENT_WINDOW_M / 5),
+  // which is 5 whatever the window is — so changing the window changed the
+  // sample spacing and left the gradient window silently at its old length.
+  const step = SAMPLES_PER_WINDOW
   // Gradient is rise over distance *travelled*, not over the straight line
   // between the window's ends. On a hairpin those differ by a factor of five,
   // and dividing by the crow-flies distance reported the Stelvio Pass as an

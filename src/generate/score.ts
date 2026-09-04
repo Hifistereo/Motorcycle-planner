@@ -33,24 +33,28 @@ export function scoreCandidate(
   const distanceMatch = 1 - clamp(distanceError / 0.35, 0, 1)
 
   const roadSurfaceMatch = tagMatch(analysis, criteria)
+  /** Reported for the UI; the total weights the two components directly. */
   const criteriaMatch = 0.5 * twistinessMatch + 0.5 * roadSurfaceMatch
 
   // Height gain and time away from big roads stand in for "scenic" — we have no
   // scenery data, and pretending otherwise would be dishonest.
+  const awayFromBigRoads = 1 - (analysis.tags.available ? bigRoadRatio(analysis.tags) : 0)
   const scenic = analysis.elevation.available
-    ? 0.6 * normalise(analysis.elevation.ascentPerKm, 3, 25) +
-      0.4 * (1 - (analysis.tags.available ? bigRoadRatio(analysis.tags) : 0))
-    : 0.4 * (1 - (analysis.tags.available ? bigRoadRatio(analysis.tags) : 0))
+    ? 0.6 * normalise(analysis.elevation.ascentPerKm, 3, 25) + 0.4 * awayFromBigRoads
+    : 0.4 * awayFromBigRoads
 
   const loopArea = clamp(shape.loopArea / 0.5, 0, 1)
   const overlapPenalty = clamp(shape.overlapRatio * 1.6, 0, 1)
   const selfIntersectionPenalty = clamp(shape.selfIntersections / 6, 0, 0.5)
 
+  // The total used to add `0.3 * criteriaMatch` alongside `0.2 *
+  // twistinessMatch` and `0.15 * roadSurfaceMatch`, which double-counted the
+  // two components of criteriaMatch and made the printed weights misleading.
+  // These are the weights that expression already worked out to.
   const total =
-    0.3 * criteriaMatch +
-    0.2 * twistinessMatch +
+    0.35 * twistinessMatch +
+    0.3 * roadSurfaceMatch +
     0.15 * distanceMatch +
-    0.15 * roadSurfaceMatch +
     0.1 * loopArea +
     0.1 * scenic -
     overlapPenalty -

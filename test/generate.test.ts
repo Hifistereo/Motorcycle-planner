@@ -113,6 +113,32 @@ describe('candidate scoring', () => {
     const s = scoreCandidate(analyseRoute(route), shapeMetrics(loop), criteria, route.distance)
     expect(s.roadSurfaceMatch).toBe(0.5)
   })
+
+  /**
+   * The total used to add `0.3 * criteriaMatch` alongside `0.2 *
+   * twistinessMatch` and `0.15 * roadSurfaceMatch` — but criteriaMatch is
+   * exactly half of each of those two, so both were counted twice and the
+   * weights the code appeared to state were not the ones it applied. Pinning
+   * the arithmetic here stops that reappearing.
+   */
+  it('weights each term once, and the weights sum to one', () => {
+    const criteria = PRESETS[2]!.criteria
+    const s = scoreCandidate(analyseRoute(route), shapeMetrics(loop), criteria, route.distance)
+
+    const expected =
+      0.35 * s.twistinessMatch +
+      0.3 * s.roadSurfaceMatch +
+      0.15 * s.distanceMatch +
+      0.1 * s.loopArea +
+      0.1 * s.scenic -
+      s.overlapPenalty -
+      s.selfIntersectionPenalty
+
+    expect(s.total).toBeCloseTo(expected, 10)
+    expect(0.35 + 0.3 + 0.15 + 0.1 + 0.1).toBeCloseTo(1, 10)
+    // Still reported for the UI, and still the mean of its two components.
+    expect(s.criteriaMatch).toBeCloseTo(0.5 * s.twistinessMatch + 0.5 * s.roadSurfaceMatch, 10)
+  })
 })
 
 /**
