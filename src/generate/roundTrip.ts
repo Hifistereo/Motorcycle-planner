@@ -1,5 +1,6 @@
 import { analyseRoute, type RouteAnalysis } from '../analysis'
 import { destination } from '../analysis/geo'
+import { clamp } from '../math'
 import type { RouteCriteria } from '../criteria/schema'
 import type { RoutingProvider } from '../routing/provider'
 import { RoutingError } from '../routing/provider'
@@ -39,6 +40,15 @@ const DEFAULT_CANDIDATES = 6
 /** Best N first-pass seeds get a rescaled second attempt. */
 const REFINE_COUNT = 2
 const RESULT_COUNT = 3
+
+/**
+ * Bounds on the second-pass rescale, so one wild first result cannot send the
+ * retry somewhere absurd, and the slack below which a retry is not worth a
+ * request at all.
+ */
+const MIN_CORRECTION = 0.5
+const MAX_CORRECTION = 2
+const CORRECTION_EPSILON = 0.05
 
 const DIRECTION_BEARINGS: Record<Exclude<Direction, 'any'>, number> = {
   N: 0,
@@ -81,10 +91,8 @@ export async function generateRoundTrip(
     if (req.signal?.aborted) break
     const seed = candidate.seed
     const correction = req.targetDistanceM / candidate.analysis.distance
-    // Cap the correction so one wild first result cannot send the second pass
-    // somewhere absurd.
-    const scale = seed.scale * Math.max(0.5, Math.min(2, correction))
-    if (Math.abs(correction - 1) < 0.05) continue
+    if (Math.abs(correction - 1) < CORRECTION_EPSILON) continue
+    const scale = seed.scale * clamp(correction, MIN_CORRECTION, MAX_CORRECTION)
     const retry = await routeSeed(provider, req, { ...seed, scale, id: `${seed.id}-r` })
     req.onProgress?.(++done, total)
     if (retry) candidates.push(retry)

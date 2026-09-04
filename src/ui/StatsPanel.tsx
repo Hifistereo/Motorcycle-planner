@@ -2,7 +2,7 @@ import { usePlanner } from '../state/store'
 import { DIFFICULTY_LABELS } from '../criteria/schema'
 import { unpavedRatio, type WayTagBreakdown } from '../analysis/waytags'
 import { ElevationProfile } from './ElevationProfile'
-import { duration, km, metres, percent } from './format'
+import { duration, km, metres, percent, twistiness } from './format'
 
 export function StatsPanel() {
   const analysis = usePlanner((s) => s.analysis)
@@ -34,7 +34,7 @@ export function StatsPanel() {
       <div className="stats">
         <Stat label="Distance" value={km(analysis.distance)} />
         <Stat label="Riding time" value={duration(analysis.duration)} />
-        <Stat label="Twistiness" value={`${curvature.twistiness}/100`} />
+        <Stat label="Twistiness" value={twistiness(curvature.twistiness)} />
         <Stat
           label="Difficulty"
           value={`${DIFFICULTY_LABELS[difficulty.level]} (${difficulty.score})`}

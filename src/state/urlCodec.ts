@@ -1,5 +1,5 @@
 import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from 'lz-string'
-import type { RouteCriteria } from '../criteria/schema'
+import { toDifficultyLevel, toTrackGrade, type RouteCriteria } from '../criteria/schema'
 import { DEFAULT_CRITERIA } from '../criteria/presets'
 import type { Waypoint } from '../types'
 
@@ -78,10 +78,10 @@ export function decodeState(
       curviness: curviness ?? DEFAULT_CRITERIA.curviness,
       smallRoads: smallRoads ?? DEFAULT_CRITERIA.smallRoads,
       unpaved: unpaved ?? DEFAULT_CRITERIA.unpaved,
-      difficulty: (difficulty ?? DEFAULT_CRITERIA.difficulty) as RouteCriteria['difficulty'],
+      difficulty: toDifficultyLevel(difficulty ?? DEFAULT_CRITERIA.difficulty),
       ...unpackAvoid(avoid ?? 0),
     }
-    if (maxTrackGrade) criteria.maxTrackGrade = maxTrackGrade as RouteCriteria['maxTrackGrade']
+    if (maxTrackGrade) criteria.maxTrackGrade = toTrackGrade(maxTrackGrade)
 
     return { waypoints, criteria }
   } catch {

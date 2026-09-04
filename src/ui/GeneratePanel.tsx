@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { usePlanner } from '../state/store'
 import type { Direction } from '../types'
 import { DIFFICULTY_LABELS } from '../criteria/schema'
-import { km, percent } from './format'
+import { km, percent, twistiness } from './format'
+import { Slider } from './controls'
 
 const DIRECTIONS: Direction[] = ['any', 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
 
@@ -19,20 +20,15 @@ export function GeneratePanel() {
     <section className="panel">
       <h2>Round trip</h2>
 
-      <label className="field">
-        <span className="field__label">
-          Target distance
-          <em>{targetKm} km</em>
-        </span>
-        <input
-          type="range"
-          min={30}
-          max={600}
-          step={10}
-          value={targetKm}
-          onChange={(e) => setTargetKm(Number(e.target.value))}
-        />
-      </label>
+      <Slider
+        label="Target distance"
+        min={30}
+        max={600}
+        step={10}
+        value={targetKm}
+        display={km(targetKm * 1000)}
+        onChange={setTargetKm}
+      />
 
       <label className="field">
         <span className="field__label">Head out</span>
@@ -76,7 +72,7 @@ export function GeneratePanel() {
                     {km(c.analysis.distance)} · {c.skeleton}
                   </strong>
                   <span>
-                    twistiness {c.analysis.curvature.twistiness} ·{' '}
+                    twistiness {twistiness(c.analysis.curvature.twistiness)} ·{' '}
                     {DIFFICULTY_LABELS[c.analysis.difficulty.level]} ·{' '}
                     {percent(c.shape.overlapRatio)} retraced
                   </span>

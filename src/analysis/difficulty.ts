@@ -1,4 +1,4 @@
-import { clamp, normalise } from './geo'
+import { clamp, normalise } from '../math'
 import type { CurvatureMetrics } from './curvature'
 import type { ElevationMetrics } from './elevation'
 import type { WayTagBreakdown } from './waytags'

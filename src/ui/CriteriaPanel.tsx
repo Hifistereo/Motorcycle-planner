@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { PRESETS } from '../criteria/presets'
-import { DIFFICULTY_LABELS, type DifficultyLevel, type TrackGrade } from '../criteria/schema'
+import { DIFFICULTY_LABELS, toDifficultyLevel, toTrackGrade } from '../criteria/schema'
 import { usePlanner } from '../state/store'
+import { Check, Slider } from './controls'
 
 /**
  * The first screen shows four sliders and three switches. Everything finer —
@@ -55,26 +56,17 @@ export function CriteriaPanel() {
         onChange={(unpaved) => setCriteria({ unpaved })}
       />
 
-      <label className="field">
-        <span className="field__label">
-          Difficulty
-          <em>{DIFFICULTY_LABELS[criteria.difficulty]}</em>
-        </span>
-        <input
-          type="range"
-          min={1}
-          max={5}
-          step={1}
-          value={criteria.difficulty}
-          onChange={(e) =>
-            setCriteria({ difficulty: Number(e.target.value) as DifficultyLevel })
-          }
-        />
-        <span className="field__ends">
-          <span>Easy</span>
-          <span>Technical</span>
-        </span>
-      </label>
+      <Slider
+        label="Difficulty"
+        low="Easy"
+        high="Technical"
+        min={1}
+        max={5}
+        step={1}
+        value={criteria.difficulty}
+        display={DIFFICULTY_LABELS[criteria.difficulty]}
+        onChange={(v) => setCriteria({ difficulty: toDifficultyLevel(v) })}
+      />
 
       <div className="checks">
         <Check
@@ -119,7 +111,7 @@ export function CriteriaPanel() {
               onChange={(e) =>
                 setCriteria({
                   maxTrackGrade: e.target.value
-                    ? (Number(e.target.value) as TrackGrade)
+                    ? toTrackGrade(Number(e.target.value))
                     : undefined,
                 })
               }
@@ -143,44 +135,3 @@ export function CriteriaPanel() {
   )
 }
 
-function Slider(props: {
-  label: string
-  low: string
-  high: string
-  value: number
-  onChange: (v: number) => void
-}) {
-  return (
-    <label className="field">
-      <span className="field__label">
-        {props.label}
-        <em>{props.value}</em>
-      </span>
-      <input
-        type="range"
-        min={0}
-        max={100}
-        step={5}
-        value={props.value}
-        onChange={(e) => props.onChange(Number(e.target.value))}
-      />
-      <span className="field__ends">
-        <span>{props.low}</span>
-        <span>{props.high}</span>
-      </span>
-    </label>
-  )
-}
-
-function Check(props: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <label className="check">
-      <input
-        type="checkbox"
-        checked={props.checked}
-        onChange={(e) => props.onChange(e.target.checked)}
-      />
-      <span>{props.label}</span>
-    </label>
-  )
-}

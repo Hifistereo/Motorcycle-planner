@@ -13,7 +13,7 @@ import { defaultWaypointName } from '../io/gpx'
 const ROUTE_DEBOUNCE_MS = 350
 
 const provider = new BRouterClient({
-  baseUrl: import.meta.env['VITE_BROUTER_URL'] as string | undefined,
+  baseUrl: import.meta.env.VITE_BROUTER_URL,
   store: typeof sessionStorage !== 'undefined' ? sessionStorage : undefined,
 })
 

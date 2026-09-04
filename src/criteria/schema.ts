@@ -26,6 +26,8 @@ export interface RouteCriteria {
   avoidUrban: boolean
 }
 
+import { clamp } from '../math'
+
 export type DifficultyLevel = 1 | 2 | 3 | 4 | 5
 export type TrackGrade = 1 | 2 | 3 | 4 | 5
 
@@ -37,9 +39,21 @@ export const DIFFICULTY_LABELS: Record<DifficultyLevel, string> = {
   5: 'Technical',
 }
 
+/**
+ * Narrow an arbitrary number onto the 1..5 scales. Values reach these from a
+ * range input and from shared links, neither of which is guaranteed to be in
+ * range — a hand-edited link carrying `difficulty: 9` used to render its label
+ * as `undefined`.
+ */
+export const toDifficultyLevel = (v: number): DifficultyLevel =>
+  (Number.isFinite(v) ? clamp(Math.round(v), 1, 5) : 3) as DifficultyLevel
+
+export const toTrackGrade = (v: number): TrackGrade =>
+  (Number.isFinite(v) ? clamp(Math.round(v), 1, 5) : 1) as TrackGrade
+
 /** Track grade implied by a difficulty level when the rider has not set one. */
 export function impliedTrackGrade(difficulty: DifficultyLevel): TrackGrade {
-  return Math.min(5, Math.max(1, difficulty)) as TrackGrade
+  return toTrackGrade(difficulty)
 }
 
 export function effectiveTrackGrade(c: RouteCriteria): TrackGrade {

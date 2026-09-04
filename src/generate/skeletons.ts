@@ -1,3 +1,5 @@
+import { toDeg, wrap360 } from '../math'
+
 /**
  * Loop skeletons in a unit frame: the start sits at the origin, +y points along
  * the requested direction of travel and +x is to its right. Multiplying by a
@@ -76,6 +78,6 @@ export function toPolar(
 ): { bearing: number; distance: number } {
   const [x, y] = point
   // Bearings run clockwise from north, so atan2(x, y) rather than atan2(y, x).
-  const bearing = (((Math.atan2(x, y) * 180) / Math.PI + rotationDeg) % 360 + 360) % 360
+  const bearing = wrap360(toDeg(Math.atan2(x, y)) + rotationDeg)
   return { bearing, distance: Math.hypot(x, y) * scaleM }
 }

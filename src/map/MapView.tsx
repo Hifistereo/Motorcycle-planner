@@ -21,7 +21,7 @@ export function MapView() {
   useEffect(() => {
     if (!container.current || map.current) return
 
-    const styleUrl = (import.meta.env['VITE_MAP_STYLE'] as string | undefined) ?? DEFAULT_STYLE
+    const styleUrl = import.meta.env.VITE_MAP_STYLE ?? DEFAULT_STYLE
     const instance = new maplibregl.Map({
       container: container.current,
       style: styleUrl,

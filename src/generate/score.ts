@@ -1,5 +1,5 @@
 import type { RouteAnalysis } from '../analysis'
-import { clamp, normalise } from '../analysis/geo'
+import { clamp, normalise } from '../math'
 import type { RouteCriteria } from '../criteria/schema'
 import { bigRoadRatio, smallRoadRatio, unpavedRatio } from '../analysis/waytags'
 import type { ShapeMetrics } from './overlap'

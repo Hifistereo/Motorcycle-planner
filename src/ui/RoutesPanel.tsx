@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { usePlanner } from '../state/store'
 import { routeToGpx, parseGpx } from '../io/gpx'
 import { routeToGeoJson } from '../io/geojson'
-import { km } from './format'
+import { km, slug, twistiness } from './format'
 
 export function RoutesPanel() {
   const [name, setName] = useState('')
@@ -63,7 +63,7 @@ export function RoutesPanel() {
           disabled={!canSave}
           onClick={() =>
             download(
-              `${(name || 'route').replace(/\W+/g, '-')}.gpx`,
+              `${slug(name)}.gpx`,
               routeToGpx(name || 'Route', waypoints, route),
               'application/gpx+xml',
             )
@@ -76,7 +76,7 @@ export function RoutesPanel() {
           disabled={!canSave}
           onClick={() =>
             download(
-              `${(name || 'route').replace(/\W+/g, '-')}.geojson`,
+              `${slug(name)}.geojson`,
               JSON.stringify(routeToGeoJson(name || 'Route', waypoints, route), null, 2),
               'application/geo+json',
             )
@@ -126,7 +126,7 @@ export function RoutesPanel() {
                 <strong>{r.name}</strong>
                 <span>
                   {r.distance ? km(r.distance) : `${r.waypoints.length} points`}
-                  {r.twistiness !== undefined ? ` · twistiness ${r.twistiness}` : ''}
+                  {r.twistiness !== undefined ? ` · twistiness ${twistiness(r.twistiness)}` : ''}
                 </span>
               </button>
               <button type="button" aria-label="Delete" onClick={() => deleteSaved(r.id)}>

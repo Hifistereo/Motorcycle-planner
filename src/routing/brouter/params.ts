@@ -1,5 +1,6 @@
 import type { RouteCriteria } from '../../criteria/schema'
 import { effectiveTrackGrade } from '../../criteria/schema'
+import { clamp } from '../../math'
 
 /**
  * Map rider criteria onto BRouter `profile:<var>` overrides for motorcycle.brf.
@@ -35,6 +36,6 @@ function cruisingSpeed(c: RouteCriteria): number {
   return Math.round(base - twistyDrag - surfaceDrag)
 }
 
-const clampPct = (v: number) => Math.max(0, Math.min(100, Math.round(v)))
+const clampPct = (v: number) => clamp(Math.round(v), 0, 100)
 const num = (v: number) => String(v)
 const bool = (v: boolean) => (v ? '1' : '0')

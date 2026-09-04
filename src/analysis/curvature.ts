@@ -1,5 +1,6 @@
 import type { Position } from '../types'
-import { angleDelta, bearing, lineLength, normalise, resample } from './geo'
+import { angleDelta, bearing, lineLength, resample } from './geo'
+import { clamp, normalise } from '../math'
 
 /**
  * Raw polylines are digitised at wildly varying vertex density: a straight
@@ -28,18 +29,23 @@ const MAX_CORNER_M = 250
 /** Runs of this length without a real direction change count as straight. */
 const STRAIGHT_RUN_M = 500
 
+/** How far a bend has to turn to count as a corner, a tight one, a hairpin. */
+const CORNER_DEG = 20
+const TIGHT_CORNER_DEG = 45
+const HAIRPIN_DEG = 75
+
 export interface CurvatureMetrics {
   /** Metres of route measured. */
   length: number
   /** Degrees of meaningful direction change per kilometre. */
   turnDegPerKm: number
-  /** Corners per km above 20 / 45 / 75 degrees. */
+  /** Corners per km above CORNER_DEG / TIGHT_CORNER_DEG / HAIRPIN_DEG. */
   cornersPerKm: number
   tightCornersPerKm: number
   hairpinsPerKm: number
   /** Longest run without a meaningful direction change, in metres. */
   longestStraight: number
-  /** Share of the route inside straight runs of 500 m or more, 0..1. */
+  /** Share of the route inside straight runs of STRAIGHT_RUN_M or more, 0..1. */
   straightRatio: number
   /** Composite 0..100. */
   twistiness: number
@@ -87,9 +93,9 @@ export function curvatureMetrics(coords: Position[]): CurvatureMetrics {
     const magnitude = Math.abs(bendSum)
     if (magnitude >= NOISE_FLOOR_DEG) {
       totalTurn += magnitude
-      if (magnitude >= 20) corners++
-      if (magnitude >= 45) tight++
-      if (magnitude >= 75) hairpins++
+      if (magnitude >= CORNER_DEG) corners++
+      if (magnitude >= TIGHT_CORNER_DEG) tight++
+      if (magnitude >= HAIRPIN_DEG) hairpins++
       if (runMetres >= STRAIGHT_RUN_M) straightMetres += runMetres
       longestStraight = Math.max(longestStraight, runMetres)
       runMetres = 0
@@ -124,7 +130,7 @@ export function curvatureMetrics(coords: Position[]): CurvatureMetrics {
     tightCornersPerKm: tight / km,
     hairpinsPerKm: hairpins / km,
     longestStraight,
-    straightRatio: Math.min(1, straightMetres / length),
+    straightRatio: clamp(straightMetres / length, 0, 1),
   }
   return { ...metrics, twistiness: twistinessScore(metrics) }
 }

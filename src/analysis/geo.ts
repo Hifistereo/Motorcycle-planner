@@ -1,9 +1,7 @@
 import type { Position } from '../types'
+import { toDeg, toRad, wrap360 } from '../math'
 
 export const EARTH_RADIUS_M = 6_371_008.8
-
-const toRad = (deg: number) => (deg * Math.PI) / 180
-const toDeg = (rad: number) => (rad * 180) / Math.PI
 
 /** Great-circle distance in metres. */
 export function haversine(a: Position, b: Position): number {
@@ -23,7 +21,7 @@ export function bearing(a: Position, b: Position): number {
   const dLon = toRad(b[0] - a[0])
   const y = Math.sin(dLon) * Math.cos(lat2)
   const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon)
-  return (toDeg(Math.atan2(y, x)) + 360) % 360
+  return wrap360(toDeg(Math.atan2(y, x)))
 }
 
 /** Point `distanceM` from `origin` along `bearingDeg`. */
@@ -141,8 +139,3 @@ export function enclosedArea(coords: Position[]): number {
   return Math.abs(sum) / 2
 }
 
-export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-
-/** Map v from [lo, hi] into [0, 1], clamped. */
-export const normalise = (v: number, lo: number, hi: number) =>
-  hi === lo ? 0 : clamp((v - lo) / (hi - lo), 0, 1)
