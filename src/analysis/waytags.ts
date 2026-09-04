@@ -138,9 +138,15 @@ export function surfaceClassOf(tags: Record<string, string>): SurfaceClass {
   }
   // An untagged track is far more often unpaved than not; an untagged
   // classified road is far more often sealed. Anything else stays unknown.
+  //
+  // The second half of that was described here but never implemented — the
+  // branch returned 'unknown', exactly like the fallthrough below it. Untagged
+  // classified roads therefore fell out of unpavedRatio's denominator
+  // altogether, so a route that is mostly untagged asphalt with one gravel
+  // stretch reported as almost entirely unpaved.
   const highway = tags['highway']
   if (highway === 'track') return 'unpaved'
-  if (highway && highway !== 'track' && roadClassOf(highway) !== 'other') return 'unknown'
+  if (highway && roadClassOf(highway) !== 'other') return 'paved'
   return 'unknown'
 }
 

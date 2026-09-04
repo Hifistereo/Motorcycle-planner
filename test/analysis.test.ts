@@ -115,11 +115,24 @@ describe('way tags', () => {
     expect(roadClassOf(undefined)).toBe('other')
   })
 
-  it('treats an untagged track as unpaved but leaves a road unknown', () => {
+  it('infers surface from road class when OSM does not say', () => {
+    // An untagged track is far more often unpaved than not, and an untagged
+    // classified road far more often sealed. Leaving the latter 'unknown' put
+    // it outside unpavedRatio's denominator entirely, which made routes on
+    // untagged asphalt read as far more unpaved than they are.
     expect(surfaceClassOf({ highway: 'track' })).toBe('unpaved')
-    expect(surfaceClassOf({ highway: 'tertiary' })).toBe('unknown')
+    expect(surfaceClassOf({ highway: 'tertiary' })).toBe('paved')
+    expect(surfaceClassOf({ highway: 'residential' })).toBe('paved')
+
+    // An explicit surface tag always wins over the inference.
     expect(surfaceClassOf({ surface: 'asphalt' })).toBe('paved')
     expect(surfaceClassOf({ surface: 'gravel' })).toBe('unpaved')
+    expect(surfaceClassOf({ highway: 'tertiary', surface: 'gravel' })).toBe('unpaved')
+    expect(surfaceClassOf({ highway: 'track', surface: 'asphalt' })).toBe('paved')
+
+    // Anything we have no road-class opinion about stays genuinely unknown.
+    expect(surfaceClassOf({ highway: 'path' })).toBe('unknown')
+    expect(surfaceClassOf({})).toBe('unknown')
   })
 
   it('is unavailable rather than zeroed with no segments', () => {

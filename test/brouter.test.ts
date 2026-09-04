@@ -64,7 +64,10 @@ describe('BRouter response parsing', () => {
     expect(breakdown.roadClass.track).toBe(700)
     expect(breakdown.worstTrackGrade).toBe(3)
     expect(breakdown.roughMetres).toBe(700)
-    expect(unpavedRatio(breakdown)).toBeCloseTo(700 / 1600, 3)
+    // The 500 m of unclassified road carries no surface tag. Treating it as
+    // sealed rather than unknown puts it in the denominator, so this route
+    // reads as a third unpaved rather than the 700/1600 it used to report.
+    expect(unpavedRatio(breakdown)).toBeCloseTo(700 / 2100, 3)
     expect(smallRoadRatio(breakdown)).toBeCloseTo(1, 3)
   })
 
