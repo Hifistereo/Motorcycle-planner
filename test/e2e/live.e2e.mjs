@@ -124,13 +124,19 @@ async function phaseA() {
   }
   const upload = await uploadRes.json()
 
-  // The server parses the profile on upload and reports syntax or context
-  // errors here rather than at routing time.
-  check(
-    'motorcycle.brf parses on a real BRouter server',
-    !upload.error && !!upload.profileid,
-    upload.error ?? `profileid=${upload.profileid}`,
-  )
+  // The server parses the profile on upload and reports syntax or lookup
+  // errors here rather than at routing time. It names a line number, so quote
+  // the offending source line: "unknown lookup value: concrete:plates" is a
+  // great deal easier to act on next to the line that caused it.
+  const ok = !upload.error && !!upload.profileid
+  let detail = upload.error ?? `profileid=${upload.profileid}`
+  const lineNo = Number(/at line (\d+)/.exec(upload.error ?? '')?.[1])
+  if (lineNo) {
+    const source = profileText.split('\n')[lineNo - 1]
+    detail += `\n        motorcycle.brf:${lineNo}: ${source?.trim()}`
+    detail += '\n        (test/profile.test.ts checks this offline against lookups.dat)'
+  }
+  check('motorcycle.brf parses on a real BRouter server', ok, detail)
   if (!upload.profileid) return
   profileId = upload.profileid
 
