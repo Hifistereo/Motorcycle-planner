@@ -170,6 +170,12 @@ refreshed.
   may need splitting.
 - **No accounts or sync.** Saved routes live in `localStorage` in one browser and
   are lost when site data is cleared; sharing goes through the URL instead.
+- **Generated round trips can still pick up a little unpaved**, even with the
+  Surface slider on Paved. Loop via points are placed at geometric offsets with
+  no knowledge of the road network, and BRouter matches each to the nearest way
+  — sometimes a forest track that the route then has to reach whatever it costs.
+  Point-to-point routing honours the slider; snapping generated via points
+  toward the network is the outstanding fix.
 - **`maxTrackGrade` only filters tracks that carry `tracktype` in OSM**, which
   is roughly half of them. Ungraded tracks are handled by the Surface slider
   instead — the profile assumes an untagged `highway=track` is unpaved, which is
