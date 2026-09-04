@@ -1,0 +1,270 @@
+#
+# motorcycle.brf -- routing profile for the Motorcycle Planner
+#
+# Access rules and cost-model structure are derived from BRouter's own
+# moped.brf (which already carries motorcycle=/motor_vehicle= access logic);
+# the tunable switch vocabulary follows car-vario.brf. Motorways are allowed
+# here (moped.brf excludes them) and the cost model is rewritten around two
+# independent axes:
+#
+#   curviness / smallroads -> which road classes we want
+#   unpaved / difficulty   -> what surface and roughness we will accept
+#
+# Every tunable below is annotated with %name% so it can be overridden per
+# request with &profile:<name>=<value>, without uploading a new profile.
+# NOTE: values are injected via Float.parseFloat, so booleans must be sent
+# as 1 / 0, never as the words true / false.
+#
+
+---context:global
+
+assign validForBikes = 0
+assign validForCars  = 1
+
+# --- rider-facing tunables -------------------------------------------------
+
+assign curviness   = 70   # %curviness% | 0 = fast and direct, 100 = as twisty as possible | number
+assign smallroads  = 65   # %smallroads% | 0 = stick to main roads, 100 = seek small lanes | number
+assign unpaved     = 0    # %unpaved% | 0 = paved only, 100 = actively seek unpaved | number
+assign difficulty  = 2    # %difficulty% | Technical demand accepted, 1 (easy) to 5 (technical) | number
+assign max_tracktype = 2  # %max_tracktype% | Hard ceiling on tracktype=gradeN | number
+
+assign avoid_motorways = 1  # %avoid_motorways% | Avoid motorways (1/0) | boolean
+assign avoid_toll      = 1  # %avoid_toll% | Avoid toll roads (1/0) | boolean
+assign avoid_ferries   = 0  # %avoid_ferries% | Avoid ferries (1/0) | boolean
+assign avoid_urban     = 1  # %avoid_urban% | Avoid residential and built-up streets (1/0) | boolean
+
+assign maxSpeed        = 85 # %maxSpeed% | Cruising speed cap for time estimates (km/h) | number
+
+assign add_beeline     = 0  # %add_beeline% | Allow a beeline to distant start/end points (1/0) | boolean
+assign turnInstructionMode = 1 # %turnInstructionMode% | Turn instruction style | [0=none, 1=auto-choose, 2=locus-style, 3=osmand-style, 4=comment-style, 5=gpsies-style, 6=orux-style, 7=locus-old-style]
+
+# Hills are the point, not a cost.
+assign downhillcost   = 0
+assign downhillcutoff = 0
+assign uphillcost     = 0
+assign uphillcutoff   = 0
+
+# --- derived 0..1 factors --------------------------------------------------
+
+assign cv = divide curviness 100
+assign sr = divide smallroads 100
+assign up = divide unpaved 100
+
+# How much we dislike wide fast roads. Curviness and small-roads both push it.
+assign bigroad_dislike = max cv sr
+
+# When seeking unpaved we do not make gravel cheaper (costfactor must stay >= 1
+# for the search heuristic); we make sealed roads relatively dearer instead.
+assign paved_penalty = multiply 0.35 up
+
+---context:way
+
+# Low turncost is what stops the router shying away from bends. 90 (moped's
+# value) straightens routes out; 30 lets it take the twisty line.
+assign turncost = if junction=roundabout then 0
+                  else sub 90 multiply 60 cv
+
+assign initialclassifier = if route=ferry then 1 else 0
+assign initialcost = switch route=ferry 20000 0
+
+# --- access (from moped.brf, with motorways allowed) -----------------------
+
+assign isresidentialorliving = or highway=residential|living_street living_street=yes
+
+assign motorvehicleaccess
+              switch motor_vehicle=
+                     switch vehicle=
+                            switch access=
+                                   switch or highway=motorway highway=motorway_link 1
+                                   switch or highway=trunk highway=trunk_link          1
+                                   switch or highway=primary highway=primary_link      1
+                                   switch or highway=secondary highway=secondary_link  1
+                                   switch or highway=tertiary highway=tertiary_link    1
+                                   switch    highway=unclassified                      1
+                                   switch    route=ferry                               1
+                                   switch    isresidentialorliving                     1
+                                   switch    highway=service                           1
+                                   switch or highway=track highway=road                1
+                                   0
+                                   or access=yes or access=designated access=destination
+                            or vehicle=yes or vehicle=designated vehicle=destination
+                     or motor_vehicle=yes or motor_vehicle=designated motor_vehicle=destination
+
+assign caraccess
+       switch motorcar=
+              motorvehicleaccess
+              or motorcar=yes or motorcar=designated motorcar=destination
+
+assign motorcycleaccess
+       switch motorcycle=
+              motorvehicleaccess
+              or motorcycle=yes or motorcycle=designated motorcycle=destination
+
+assign accesspenalty
+       switch or caraccess motorcycleaccess
+              0
+              10000
+
+assign onewaypenalty
+       switch switch reversedirection=yes
+                     switch oneway=
+                            junction=roundabout
+                            or oneway=yes or oneway=true oneway=1
+                     oneway=-1
+              10000
+              0.0
+
+# --- surface -------------------------------------------------------------
+
+assign ispaved = or surface=paved or surface=asphalt or surface=concrete
+                 or surface=concrete:plates or surface=paving_stones surface=chipseal
+
+assign isunpaved = or surface=unpaved or surface=gravel or surface=fine_gravel
+                   or surface=compacted or surface=dirt or surface=earth
+                   or surface=ground or surface=sand or surface=mud
+                   or surface=grass surface=pebblestone
+
+assign surfacecost
+       switch isunpaved  max 1.0 add 1.0 multiply 9.0 sub 1.0 up
+       switch ispaved    add 1.0 paved_penalty
+                         add 1.0 multiply 0.5 paved_penalty
+
+# Roughness beyond what the rider signed up for gets progressively dearer.
+assign roughness
+       switch or smoothness=impassable smoothness=very_horrible 5
+       switch smoothness=horrible     4
+       switch smoothness=very_bad     3
+       switch smoothness=bad          2
+       switch smoothness=intermediate 1
+       0
+
+assign roughpenalty = switch greater roughness difficulty
+                             multiply 30 sub roughness difficulty
+                             0
+
+# Track grade is a hard ceiling: a grade4 track is simply not an option on a
+# road bike, however good the rest of the route looks.
+assign trackgrade
+       switch tracktype=grade1 1
+       switch tracktype=grade2 2
+       switch tracktype=grade3 3
+       switch tracktype=grade4 4
+       switch tracktype=grade5 5
+       0
+
+assign trackpenalty = switch and greater trackgrade 0 greater trackgrade max_tracktype
+                             10000
+                             0
+
+# --- avoidances ----------------------------------------------------------
+
+assign motorwaypenalty = switch and avoid_motorways or highway=motorway highway=motorway_link
+                                10000 0
+assign tollpenalty     = switch and avoid_toll toll=yes 10000 0
+assign ferrypenalty    = switch and avoid_ferries route=ferry 10000 0
+assign urbanpenalty    = switch and avoid_urban isresidentialorliving 2.0 0
+
+# --- road class ----------------------------------------------------------
+#
+# Each class has a base cost (what it costs when curviness and smallroads are
+# both 0) and a term that scales with bigroad_dislike. Big roads get dearer as
+# the rider asks for twisty; small roads get slightly cheaper. Everything stays
+# at or above 1.0 so the A* heuristic remains admissible.
+
+assign islinktype = highway=motorway_link|trunk_link|primary_link|secondary_link|tertiary_link
+
+assign classcost
+       switch or highway=motorway highway=motorway_link      add 1.00 multiply 4.00 bigroad_dislike
+       switch or highway=trunk highway=trunk_link            add 1.02 multiply 3.00 bigroad_dislike
+       switch or highway=primary highway=primary_link        add 1.05 multiply 1.80 bigroad_dislike
+       switch or highway=secondary highway=secondary_link    add 1.12 multiply 0.60 bigroad_dislike
+       switch or highway=tertiary highway=tertiary_link      sub 1.20 multiply 0.18 bigroad_dislike
+       switch highway=unclassified                           sub 1.35 multiply 0.30 bigroad_dislike
+       switch isresidentialorliving                          sub 1.70 multiply 0.30 bigroad_dislike
+       switch highway=service                                3.00
+       switch or highway=track highway=road                  sub 1.50 multiply 0.45 up
+       switch route=ferry                                    5.67
+       10000
+
+assign costfactor
+       add max onewaypenalty accesspenalty
+       add motorwaypenalty
+       add tollpenalty
+       add ferrypenalty
+       add urbanpenalty
+       add roughpenalty
+       add trackpenalty
+       switch and highway= not route=ferry 10000
+       multiply classcost surfacecost
+
+# --- classifiers for turn-instruction generation -------------------------
+
+assign priorityclassifier =
+  if      ( highway=motorway       ) then 30
+  else if ( highway=motorway_link  ) then 29
+  else if ( highway=trunk          ) then 28
+  else if ( highway=trunk_link     ) then 27
+  else if ( highway=primary        ) then 26
+  else if ( highway=primary_link   ) then 25
+  else if ( highway=secondary      ) then 24
+  else if ( highway=secondary_link ) then 23
+  else if ( highway=tertiary       ) then 22
+  else if ( highway=tertiary_link  ) then 21
+  else if ( highway=unclassified   ) then 20
+  else if ( isresidentialorliving  ) then 6
+  else if ( highway=service        ) then 6
+  else if ( highway=track          ) then if tracktype=grade1 then 4 else 2
+  else if ( highway=road           ) then 2
+  else 0
+
+assign isbadoneway  = not equal onewaypenalty 0
+assign isgoodoneway = if reversedirection=yes then oneway=-1
+                      else if oneway= then junction=roundabout else oneway=yes|true|1
+assign isroundabout = junction=roundabout
+assign isgoodforcars = if greater priorityclassifier 6 then true
+                  else if ( or isresidentialorliving highway=service ) then true
+                  else if ( and highway=track tracktype=grade1 ) then true
+                  else false
+
+assign classifiermask add          isbadoneway
+                      add multiply isgoodoneway   2
+                      add multiply isroundabout   4
+                      add multiply islinktype     8
+                          multiply isgoodforcars 16
+
+# A tag only reaches the response's WayTags column if the profile references
+# it. maxspeed and lanes are not used in the cost model but the client's route
+# analysis wants them, so name them here (same idiom as moped.brf).
+assign dummyUsage = maxspeed=
+assign dummyUsage2 = lanes=
+
+---context:node
+
+assign motorvehicleaccess
+              switch motor_vehicle=
+                     switch vehicle=
+                            switch access=
+                                   switch barrier=gate 0
+                                   switch barrier=bollard 0
+                                   switch barrier=lift_gate 0
+                                   switch barrier=cycle_barrier 0
+                                   1
+                                   or access=yes or access=designated access=destination
+                            or vehicle=yes or vehicle=designated vehicle=destination
+                     or motor_vehicle=yes or motor_vehicle=designated motor_vehicle=destination
+
+assign caraccess
+       switch motorcar=
+              motorvehicleaccess
+              or motorcar=yes or motorcar=designated motorcar=destination
+
+assign motorcycleaccess
+       switch motorcycle=
+              motorvehicleaccess
+              or motorcycle=yes or motorcycle=designated motorcycle=destination
+
+assign initialcost
+       switch or caraccess motorcycleaccess
+              0
+              1000000
