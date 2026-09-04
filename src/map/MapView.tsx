@@ -2,11 +2,14 @@ import { useEffect, useRef } from 'react'
 import maplibregl, { type LngLatLike, type MapMouseEvent } from 'maplibre-gl'
 import { usePlanner } from '../state/store'
 import { legIndexAt } from './legIndex'
-import type { Position } from '../types'
+import type { Position, RouteResult } from '../types'
+import type { RoundTripCandidate } from '../generate/roundTrip'
 
 const DEFAULT_STYLE = 'https://tiles.openfreemap.org/styles/liberty'
 const ROUTE_SOURCE = 'planned-route'
 const CANDIDATE_SOURCE = 'candidate-routes'
+/** Kept in step with the .candidates__swatch--N rules in styles.css. */
+const CANDIDATE_COLOURS = ['#8338ec', '#3a86ff', '#06d6a0']
 
 export function MapView() {
   const container = useRef<HTMLDivElement>(null)
@@ -20,6 +23,9 @@ export function MapView() {
 
   useEffect(() => {
     if (!container.current || map.current) return
+    // Captured for the cleanup below; the Map itself is created once and never
+    // reassigned, so this is the same object either way.
+    const liveMarkers = markers.current
 
     const styleUrl = import.meta.env.VITE_MAP_STYLE ?? DEFAULT_STYLE
     const instance = new maplibregl.Map({
@@ -72,6 +78,12 @@ export function MapView() {
         instance.getCanvas().style.cursor = ''
       })
       instance.on('mousedown', 'route-line', beginLineDrag)
+
+      // Anything that resolved before the style finished loading had nowhere to
+      // be drawn; put the current state on the map now that there is.
+      const state = usePlanner.getState()
+      drawRoute(instance, state.route)
+      drawCandidates(instance, state.generation.candidates)
     })
 
     instance.on('click', (e: MapMouseEvent) => {
@@ -110,6 +122,11 @@ export function MapView() {
     return () => {
       instance.remove()
       map.current = undefined
+      // The markers belonged to the map that just went away. Leaving them in
+      // the map keyed by waypoint id means the next mount finds them, takes the
+      // "already exists" branch and never adds them to the new map — which
+      // under StrictMode's double mount is every time in development.
+      liveMarkers.clear()
     }
   }, [])
 
@@ -126,23 +143,37 @@ export function MapView() {
       seen.add(w.id)
       const colour = i === 0 ? '#2a9d8f' : i === waypoints.length - 1 ? '#e63946' : '#457b9d'
       let marker = live.get(w.id)
+
+      // Colour encodes position in the list, so appending a waypoint after the
+      // finish changes the old finish's role. maplibre's Marker cannot be
+      // recoloured after construction, so that means a new one.
+      if (marker && marker.getElement().dataset['colour'] !== colour) {
+        marker.remove()
+        live.delete(w.id)
+        marker = undefined
+      }
+
       if (!marker) {
-        marker = new maplibregl.Marker({ color: colour, draggable: true })
+        const created = new maplibregl.Marker({ color: colour, draggable: true })
           .setLngLat([w.lon, w.lat])
           .addTo(instance)
-        marker.on('dragend', () => {
-          const { lng, lat } = marker!.getLngLat()
+        created.on('dragend', () => {
+          const { lng, lat } = created.getLngLat()
           usePlanner.getState().moveWaypoint(w.id, lng, lat)
         })
-        marker.getElement().addEventListener('contextmenu', (ev) => {
+        created.getElement().addEventListener('contextmenu', (ev) => {
           ev.preventDefault()
           usePlanner.getState().removeWaypoint(w.id)
         })
-        marker.getElement().title = `${w.name ?? 'Waypoint'} — drag to move, right-click to remove`
-        live.set(w.id, marker)
+        created.getElement().dataset['colour'] = colour
+        live.set(w.id, created)
+        marker = created
       } else {
         marker.setLngLat([w.lon, w.lat])
       }
+
+      // A GPX import renames waypoints in place, so the tooltip has to follow.
+      marker.getElement().title = `${w.name ?? 'Waypoint'} — drag to move, right-click to remove`
     })
 
     for (const [id, marker] of live) {
@@ -157,34 +188,40 @@ export function MapView() {
 
   const route = usePlanner((s) => s.route)
   useEffect(() => {
-    const source = map.current?.getSource<maplibregl.GeoJSONSource>(ROUTE_SOURCE)
-    if (!source) return
-    source.setData(
-      route
-        ? {
-            type: 'FeatureCollection',
-            features: [
-              {
-                type: 'Feature',
-                properties: {},
-                geometry: { type: 'LineString', coordinates: route.coordinates },
-              },
-            ],
-          }
-        : emptyCollection(),
-    )
+    drawRoute(map.current, route)
   }, [route])
 
   // Waypoints that did not come from a click on the map — a shared link, an
   // import, a saved route, an accepted loop — need the map brought to them.
   const fitRequestId = usePlanner((s) => s.fitRequestId)
+  const seenFitRequest = useRef(0)
+  const awaitingRouteFor = useRef(0)
   useEffect(() => {
     const instance = map.current
     if (!instance || fitRequestId === 0) return
     const state = usePlanner.getState()
-    const coords: Position[] =
-      state.route?.coordinates ?? state.waypoints.map((w) => [w.lon, w.lat] as Position)
-    fitTo(instance, coords)
+
+    // A new request frames the waypoints at once. The route for them has not
+    // arrived yet, and framing `state.route` here would frame the *previous*
+    // route — which is where the map used to sit while the new one loaded.
+    if (seenFitRequest.current !== fitRequestId) {
+      seenFitRequest.current = fitRequestId
+      awaitingRouteFor.current = fitRequestId
+      fitTo(
+        instance,
+        state.waypoints.map((w) => [w.lon, w.lat] as Position),
+      )
+      return
+    }
+
+    // Then once — and only once — frame the line that came back for it.
+    // Guarding only on `fitRequestId === 0` meant that after the first shared
+    // link or import, every later route change re-framed the map, so dragging a
+    // marker or nudging a slider yanked the camera on each re-route.
+    if (awaitingRouteFor.current === fitRequestId && state.route) {
+      awaitingRouteFor.current = 0
+      fitTo(instance, state.route.coordinates)
+    }
   }, [fitRequestId, route])
 
   // --- generated candidates ------------------------------------------------
@@ -192,21 +229,50 @@ export function MapView() {
   const candidates = usePlanner((s) => s.generation.candidates)
   useEffect(() => {
     const instance = map.current
-    const source = instance?.getSource<maplibregl.GeoJSONSource>(CANDIDATE_SOURCE)
-    if (!source) return
-    const colours = ['#8338ec', '#3a86ff', '#06d6a0']
-    source.setData({
-      type: 'FeatureCollection',
-      features: candidates.map((c, i) => ({
-        type: 'Feature',
-        properties: { colour: colours[i % colours.length]!, id: c.id },
-        geometry: { type: 'LineString', coordinates: c.route.coordinates },
-      })),
-    })
-    if (candidates.length && instance) fitTo(instance, candidates[0]!.route.coordinates)
+    if (!instance) return
+    drawCandidates(instance, candidates)
+    if (candidates.length) fitTo(instance, candidates[0]!.route.coordinates)
   }, [candidates])
 
   return <div className="map" ref={container} />
+}
+
+/**
+ * Sources only exist once the style has loaded, and the effects above bail when
+ * they are missing. Restoring from a shared link starts routing on mount, so on
+ * a slow style load the first route can arrive before there is anywhere to put
+ * it — hence these are also called from the `load` handler with current state.
+ */
+function drawRoute(instance: maplibregl.Map | undefined, route: RouteResult | undefined) {
+  const source = instance?.getSource<maplibregl.GeoJSONSource>(ROUTE_SOURCE)
+  if (!source) return
+  source.setData(
+    route
+      ? {
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'LineString', coordinates: route.coordinates },
+            },
+          ],
+        }
+      : emptyCollection(),
+  )
+}
+
+function drawCandidates(instance: maplibregl.Map, candidates: RoundTripCandidate[]) {
+  const source = instance.getSource<maplibregl.GeoJSONSource>(CANDIDATE_SOURCE)
+  if (!source) return
+  source.setData({
+    type: 'FeatureCollection',
+    features: candidates.map((c, i) => ({
+      type: 'Feature',
+      properties: { colour: CANDIDATE_COLOURS[i % CANDIDATE_COLOURS.length]!, id: c.id },
+      geometry: { type: 'LineString', coordinates: c.route.coordinates },
+    })),
+  })
 }
 
 function fitTo(instance: maplibregl.Map, coords: Position[]) {

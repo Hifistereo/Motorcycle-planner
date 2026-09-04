@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePlanner } from '../state/store'
 import { routeToGpx, parseGpx } from '../io/gpx'
+import { downloadFile } from '../io/download'
 import { routeToGeoJson } from '../io/geojson'
 import { km, slug, twistiness } from './format'
 
@@ -21,13 +22,14 @@ export function RoutesPanel() {
 
   const canSave = waypoints.length >= 2
 
-  const download = (filename: string, body: string, type: string) => {
-    const url = URL.createObjectURL(new Blob([body], { type }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    a.click()
-    URL.revokeObjectURL(url)
+  // Without the reset the button read "Link copied" for the rest of the
+  // session, so a second copy gave no feedback that anything had happened.
+  const copiedTimer = useRef<ReturnType<typeof setTimeout>>()
+  useEffect(() => () => clearTimeout(copiedTimer.current), [])
+  const flashCopied = (ok: boolean) => {
+    setCopied(ok)
+    clearTimeout(copiedTimer.current)
+    if (ok) copiedTimer.current = setTimeout(() => setCopied(false), 2000)
   }
 
   const onImport = async (file: File) => {
@@ -62,7 +64,7 @@ export function RoutesPanel() {
           type="button"
           disabled={!canSave}
           onClick={() =>
-            download(
+            downloadFile(
               `${slug(name)}.gpx`,
               routeToGpx(name || 'Route', waypoints, route),
               'application/gpx+xml',
@@ -75,7 +77,7 @@ export function RoutesPanel() {
           type="button"
           disabled={!canSave}
           onClick={() =>
-            download(
+            downloadFile(
               `${slug(name)}.geojson`,
               JSON.stringify(routeToGeoJson(name || 'Route', waypoints, route), null, 2),
               'application/geo+json',
@@ -108,8 +110,8 @@ export function RoutesPanel() {
           const url = shareUrl()
           history.replaceState(null, '', url)
           void navigator.clipboard?.writeText(url).then(
-            () => setCopied(true),
-            () => setCopied(false),
+            () => flashCopied(true),
+            () => flashCopied(false),
           )
         }}
       >

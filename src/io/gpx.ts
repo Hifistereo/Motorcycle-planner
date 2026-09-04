@@ -125,7 +125,10 @@ function toWaypoints(nodes: ArrayLike<Element>): Waypoint[] {
 
 /** Reduce a dense track to a handful of via points a router can work with. */
 function thinToWaypoints(track: Position[], max = 8): Waypoint[] {
-  const step = Math.max(1, Math.floor((track.length - 1) / (max - 1)))
+  // Rounding down overshoots: a nine-point track gave step 1 and handed back
+  // all nine, and every length from max+1 to 2*(max-1) broke the cap the same
+  // way — then sent the lot to BRouter as via points.
+  const step = Math.max(1, Math.ceil((track.length - 1) / (max - 1)))
   const out: Waypoint[] = []
   for (let i = 0; i < track.length; i += step) {
     const p = track[i]!

@@ -11,6 +11,13 @@ const DEFAULT_BASE_URL = 'https://brouter.de/brouter'
 /** Politeness gap between requests to a shared public server. */
 const MIN_REQUEST_GAP_MS = 250
 const MAX_RETRIES = 3
+const RETRY_BASE_DELAY_MS = 500
+/**
+ * Dragging a marker produces a new URL per position, so an unbounded cache
+ * grows for the whole life of the page. Recent routes are the ones worth
+ * keeping — an undo, or a drag that lands back where it started.
+ */
+const MAX_CACHED_ROUTES = 50
 
 export interface BRouterClientOptions {
   baseUrl?: string
@@ -51,7 +58,12 @@ export class BRouterClient implements RoutingProvider {
   }
 
   capabilities(): Promise<ProviderCapabilities> {
-    this.caps ??= this.resolveCapabilities()
+    this.caps ??= this.resolveCapabilities().catch((err: unknown) => {
+      // Otherwise a server that happened to be down at page load poisons every
+      // later request for the lifetime of the client, even once it recovers.
+      this.caps = undefined
+      throw err
+    })
     return this.caps
   }
 
@@ -71,12 +83,27 @@ export class BRouterClient implements RoutingProvider {
 
     const url = this.routeUrl(req, profileId, query)
     const cached = this.routeCache.get(url)
-    if (cached) return cached
+    if (cached) {
+      // Re-insert so the most recently used entry is the last to be evicted.
+      this.routeCache.delete(url)
+      this.routeCache.set(url, cached)
+      return cached
+    }
 
     const json = await this.getJson(url, req.signal)
     const result = parseBRouterGeoJson(json)
-    this.routeCache.set(url, result)
+    this.cacheRoute(url, result)
     return result
+  }
+
+  private cacheRoute(url: string, result: RouteResult): void {
+    // A Map iterates in insertion order, so the first key is the oldest.
+    while (this.routeCache.size >= MAX_CACHED_ROUTES) {
+      const oldest = this.routeCache.keys().next().value
+      if (oldest === undefined) break
+      this.routeCache.delete(oldest)
+    }
+    this.routeCache.set(url, result)
   }
 
   // --- capability negotiation ---------------------------------------------
@@ -189,28 +216,41 @@ export class BRouterClient implements RoutingProvider {
     let lastError: unknown
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
       if (signal?.aborted) throw new RoutingError('Request cancelled', 'aborted')
+      let retryable = false
       try {
-        const res = await this.enqueue(() =>
-          this.doFetch(url, signal ? { signal } : {}),
-        )
+        const res = await this.enqueue(() => this.doFetch(url, signal ? { signal } : {}))
         if (res.status === 429 || res.status >= 500) {
+          // Busy or broken right now: worth asking again in a moment.
           lastError = new RoutingError(`BRouter is busy (HTTP ${res.status})`, 'server')
-          await delay(2 ** attempt * 500)
-          continue
+          retryable = true
+        } else {
+          const text = await res.text()
+          // Any other non-OK status is the server rejecting the request itself.
+          // Repeating it cannot help, and used to cost a shared public server
+          // three requests and the rider three and a half seconds.
+          if (!res.ok) throw new RoutingError(serverMessage(text, res.status), 'server')
+          // BRouter reports routing failures as plain text with a 200 status.
+          if (!text.trimStart().startsWith('{')) {
+            throw new RoutingError(serverMessage(text, res.status), 'no-route')
+          }
+          try {
+            return JSON.parse(text)
+          } catch {
+            throw new RoutingError('The routing server sent a malformed response', 'server')
+          }
         }
-        const text = await res.text()
-        if (!res.ok) throw new RoutingError(serverMessage(text, res.status), 'server')
-        // BRouter reports routing failures as plain text with a 200 status.
-        if (!text.trimStart().startsWith('{')) {
-          throw new RoutingError(serverMessage(text, res.status), 'no-route')
-        }
-        return JSON.parse(text)
       } catch (err) {
-        if (err instanceof RoutingError && err.kind !== 'server') throw err
+        // Only the retryable path above sets lastError without throwing, so any
+        // RoutingError arriving here was raised deliberately and is final.
+        if (err instanceof RoutingError) throw err
         if (isAbort(err)) throw new RoutingError('Request cancelled', 'aborted')
+        // A transport-level failure — DNS, connection reset — is worth another go.
         lastError = err
-        await delay(2 ** attempt * 500)
+        retryable = true
       }
+      if (!retryable) break
+      // Only wait when another attempt is actually coming.
+      if (attempt < MAX_RETRIES - 1) await delay(2 ** attempt * RETRY_BASE_DELAY_MS)
     }
     throw lastError instanceof RoutingError
       ? lastError

@@ -42,7 +42,14 @@ export function elevationMetrics(coords: Position[]): ElevationMetrics {
   let ascent = 0
   let descent = 0
   let anchor = elevations[0]!
+  // Accumulated in the same pass rather than by spreading the array into
+  // Math.min/Math.max: resampled at 20 m, a 600 km route is 30 000 arguments
+  // and a long imported track is enough to overflow the call stack.
+  let minElevation = anchor
+  let maxElevation = anchor
   for (const e of elevations) {
+    if (e < minElevation) minElevation = e
+    if (e > maxElevation) maxElevation = e
     const delta = e - anchor
     if (delta > ASCENT_NOISE_M) {
       ascent += delta
@@ -77,8 +84,8 @@ export function elevationMetrics(coords: Position[]): ElevationMetrics {
     available: true,
     ascent: Math.round(ascent),
     descent: Math.round(descent),
-    minElevation: Math.round(Math.min(...elevations)),
-    maxElevation: Math.round(Math.max(...elevations)),
+    minElevation: Math.round(minElevation),
+    maxElevation: Math.round(maxElevation),
     ascentPerKm: ascent / km,
     maxGradient,
     avgGradient: gradientCount ? gradientSum / gradientCount : 0,
