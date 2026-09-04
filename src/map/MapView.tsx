@@ -175,6 +175,18 @@ export function MapView() {
     )
   }, [route])
 
+  // Waypoints that did not come from a click on the map — a shared link, an
+  // import, a saved route, an accepted loop — need the map brought to them.
+  const fitRequestId = usePlanner((s) => s.fitRequestId)
+  useEffect(() => {
+    const instance = map.current
+    if (!instance || fitRequestId === 0) return
+    const state = usePlanner.getState()
+    const coords: Position[] =
+      state.route?.coordinates ?? state.waypoints.map((w) => [w.lon, w.lat] as Position)
+    fitTo(instance, coords)
+  }, [fitRequestId, route])
+
   // --- generated candidates ------------------------------------------------
 
   const candidates = usePlanner((s) => s.generation.candidates)

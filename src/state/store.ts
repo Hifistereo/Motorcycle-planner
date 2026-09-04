@@ -35,6 +35,13 @@ interface PlannerState {
   error: string | undefined
   /** Set when the server ignores `profile:` overrides, which the UI must warn about. */
   degradedProfileParams: boolean
+  /**
+   * Bumped whenever waypoints arrive from somewhere other than the map itself —
+   * a shared link, a GPX import, a saved route, an accepted loop. Without it the
+   * map stays wherever it was and the route is off-screen, so a shared link
+   * opens onto an empty map.
+   */
+  fitRequestId: number
   generation: GenerationState
   savedRoutes: SavedRoute[]
 
@@ -132,6 +139,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
     routing: false,
     error: undefined,
     degradedProfileParams: false,
+    fitRequestId: 0,
     generation: { running: false, done: 0, total: 0, candidates: [] },
     savedRoutes: typeof localStorage !== 'undefined' ? loadSavedRoutes() : [],
 
@@ -168,6 +176,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
 
     setWaypoints(waypoints) {
       commit(waypoints)
+      set((s) => ({ fitRequestId: s.fitRequestId + 1 }))
     },
 
     setCriteria(patch) {
@@ -236,12 +245,13 @@ export const usePlanner = create<PlannerState>((set, get) => {
     acceptCandidate(id) {
       const candidate = get().generation.candidates.find((c) => c.id === id)
       if (!candidate) return
-      set({
+      set((s) => ({
         waypoints: renameSequentially(candidate.waypoints.map((w) => ({ ...w, id: makeId() }))),
         route: candidate.route,
         analysis: candidate.analysis,
         generation: { running: false, done: 0, total: 0, candidates: [] },
-      })
+        fitRequestId: s.fitRequestId + 1,
+      }))
     },
 
     dismissCandidates() {
@@ -269,7 +279,11 @@ export const usePlanner = create<PlannerState>((set, get) => {
     loadSaved(id) {
       const entry = get().savedRoutes.find((r) => r.id === id)
       if (!entry) return
-      set({ criteria: entry.criteria, presetId: matchPreset(entry.criteria) })
+      set((s) => ({
+        criteria: entry.criteria,
+        presetId: matchPreset(entry.criteria),
+        fitRequestId: s.fitRequestId + 1,
+      }))
       commit(entry.waypoints.map((w) => ({ ...w, id: makeId() })))
     },
 
@@ -292,7 +306,11 @@ export const usePlanner = create<PlannerState>((set, get) => {
       if (!encoded) return false
       const restored = decodeState(encoded)
       if (!restored || restored.waypoints.length < 2) return false
-      set({ criteria: restored.criteria, presetId: matchPreset(restored.criteria) })
+      set((s) => ({
+        criteria: restored.criteria,
+        presetId: matchPreset(restored.criteria),
+        fitRequestId: s.fitRequestId + 1,
+      }))
       commit(restored.waypoints)
       return true
     },

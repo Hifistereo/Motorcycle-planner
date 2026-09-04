@@ -7,6 +7,24 @@ then either plan between waypoints or have a round trip generated for you.
 Built on [BRouter](https://brouter.de) and [OpenStreetMap](https://www.openstreetmap.org).
 No API keys, no account, no backend — it is a static site.
 
+## Screenshots
+
+> Captured by `npm run e2e` in CI, where tile servers and BRouter are both
+> unreachable: **the map is a flat placeholder and the roads come from the test
+> stub, not from OpenStreetMap.** The figures on screen are genuine output of
+> the analysis code, just computed from synthetic geometry.
+
+| | |
+| --- | --- |
+| ![The planner](docs/screenshots/planner.png) | ![Route analysis](docs/screenshots/analysis.png) |
+| Waypoints and the planned line. | Twistiness and difficulty kept apart: a smooth sealed pass rates 39/100 twisty and still *Easy*. |
+| ![Criteria](docs/screenshots/criteria.png) | ![Round trip](docs/screenshots/round-trip.png) |
+| Four sliders and three switches up front, everything else behind Advanced. | Generated loops, scored on distance, criteria match and how much they retrace. |
+
+<img src="docs/screenshots/mobile.png" alt="Mobile layout" width="300">
+
+On a phone the sidebar becomes a bottom sheet under the map.
+
 ## How it works
 
 OpenStreetMap has no "curviness" tag, and BRouter scores individual ways rather
@@ -94,6 +112,8 @@ npm run dev
 | `npm run test` | Unit tests |
 | `npm run typecheck` | Types only |
 | `npm run e2e` | Browser run against a stubbed BRouter and map style |
+
+Set `SHOT_DIR=docs/screenshots` on the e2e run to refresh the images above.
 
 `npm run e2e` builds the app, serves it, and drives a real browser with the
 network stubbed: clicking the map, the profile upload, criteria reaching the

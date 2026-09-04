@@ -39,32 +39,101 @@ const MINIMAL_STYLE = {
   layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#12333f' } }],
 }
 
-// A winding road with elevation, in BRouter's exact response shape.
-const coords = []
-for (let i = 0; i <= 600; i++) {
-  const t = i / 600
-  coords.push([11 + t * 0.4, 47 + Math.sin(t * 24) * 0.012, 600 + Math.sin(t * 6) * 220])
+/**
+ * Stands in for a routing server.
+ *
+ * Roads are generated *between the requested waypoints* rather than from a
+ * fixed shape, so the drawn line actually connects the markers and round-trip
+ * generation gets a different answer per candidate. The geometry is synthetic,
+ * but every number the UI shows is computed from it by the real analysis code.
+ */
+const mPerDegLat = 111_320
+const mPerDegLon = (lat) => 111_320 * Math.cos((lat * Math.PI) / 180)
+
+function lengthOf(line) {
+  let metres = 0
+  for (let i = 1; i < line.length; i++) {
+    metres += Math.hypot(
+      (line[i][0] - line[i - 1][0]) * mPerDegLon(line[i][1]),
+      (line[i][1] - line[i - 1][1]) * mPerDegLat,
+    )
+  }
+  return metres
 }
+
+/**
+ * A winding road along the waypoints. Bend spacing and amplitude are in metres,
+ * not in fractions of the route: a fixed number of waves would make a long
+ * route read as dead straight and a short one as a corkscrew.
+ *
+ * Elevation is spread along distance travelled, because stepping height at each
+ * bend puts the whole climb into a few metres and reports an absurd gradient.
+ */
+function windingRoad(lonlats, { bendSpacingM, bendAmplitudeM, climb }) {
+  const flat = []
+  for (let i = 1; i < lonlats.length; i++) {
+    const [ax, ay] = lonlats[i - 1]
+    const [bx, by] = lonlats[i]
+    const kx = mPerDegLon(ay)
+    const dxm = (bx - ax) * kx
+    const dym = (by - ay) * mPerDegLat
+    const legLenM = Math.hypot(dxm, dym) || 1
+    // Perpendicular unit vector, in metre space so latitude does not skew it.
+    const px = -dym / legLenM
+    const py = dxm / legLenM
+
+    const waves = Math.max(1, legLenM / bendSpacingM)
+    const samples = Math.min(4000, Math.max(120, Math.round(waves * 16)))
+    for (let s = 0; s < samples; s++) {
+      const t = s / samples
+      // A single sine reads as a regular sawtooth; a second harmonic at an
+      // irrational ratio makes the line wander the way a road does.
+      const phase = t * waves * 2 * Math.PI
+      const offset =
+        (Math.sin(phase) * 0.7 + Math.sin(phase * 0.37 + 1.1) * 0.45) * bendAmplitudeM
+      flat.push([ax + (bx - ax) * t + (px * offset) / kx, ay + (by - ay) * t + (py * offset) / mPerDegLat])
+    }
+  }
+  flat.push(lonlats[lonlats.length - 1])
+
+  const cum = [0]
+  for (let i = 1; i < flat.length; i++) {
+    cum.push(cum[i - 1] + lengthOf([flat[i - 1], flat[i]]))
+  }
+  const total = cum[cum.length - 1] || 1
+  return flat.map(([lon, lat], i) => {
+    const t = cum[i] / total
+    return [lon, lat, 480 + climb * t + Math.sin(t * 5) * 60]
+  })
+}
+
 const MESSAGES_HEADER = ['Longitude','Latitude','Elevation','Distance','CostPerKm','ElevCost','TurnCost','NodeCost','InitialCost','WayTags','NodeTags','Time','Energy']
-const row = (d, tags) => ['11000000','47000000','600',String(d),'1200','0','0','0','0',tags,'','0','0']
-const routeBody = {
-  type: 'FeatureCollection',
-  features: [{
-    type: 'Feature',
-    properties: {
-      creator: 'BRouter-1.7.3',
-      'track-length': '42000',
-      'filtered ascend': '980',
-      'total-time': '3600',
-      messages: [
-        MESSAGES_HEADER,
-        row(24000, 'highway=tertiary surface=asphalt maxspeed=80'),
-        row(12000, 'highway=unclassified surface=asphalt'),
-        row(6000, 'highway=track surface=gravel tracktype=grade2'),
-      ],
-    },
-    geometry: { type: 'LineString', coordinates: coords },
-  }],
+const row = (d, tags) => ['11000000','47000000','600',String(Math.round(d)),'1200','0','0','0','0',tags,'','0','0']
+
+/** A believable road-class mix, in BRouter's exact response shape. */
+function responseFor(line, maxSpeed) {
+  const metres = Math.round(lengthOf(line))
+  const climb = Math.round(Math.max(...line.map((p) => p[2])) - Math.min(...line.map((p) => p[2])))
+  return {
+    type: 'FeatureCollection',
+    features: [{
+      type: 'Feature',
+      properties: {
+        creator: 'BRouter-1.7.3',
+        'track-length': String(metres),
+        'filtered ascend': String(climb),
+        'total-time': String(Math.round(metres / (maxSpeed / 3.6))),
+        messages: [
+          MESSAGES_HEADER,
+          row(metres * 0.46, 'highway=tertiary surface=asphalt maxspeed=60'),
+          row(metres * 0.24, 'highway=secondary surface=asphalt maxspeed=80'),
+          row(metres * 0.18, 'highway=unclassified surface=asphalt'),
+          row(metres * 0.12, 'highway=track surface=gravel tracktype=grade2 smoothness=intermediate'),
+        ],
+      },
+      geometry: { type: 'LineString', coordinates: line },
+    }],
+  }
 }
 
 const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'] })
@@ -73,56 +142,85 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
 const errors = []
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
 
+/**
+ * Screenshots land in /tmp by default; point SHOT_DIR at docs/screenshots to
+ * refresh the images the README embeds.
+ */
+const SHOT_DIR = process.env.SHOT_DIR ?? '/tmp'
+const shots = []
+async function shot(name, target = page) {
+  if (target !== page) await target.scrollIntoViewIfNeeded()
+  await target.screenshot({ path: `${SHOT_DIR}/${name}.png` })
+  shots.push(`${SHOT_DIR}/${name}.png`)
+}
+/** Panels are addressed by heading so a reordered sidebar cannot silently shift them. */
+const panel = (heading) =>
+  page.locator('.panel').filter({ has: page.getByRole('heading', { name: heading, exact: true }) })
+
 const requests = []
-await page.route('**/styles/liberty*', (r) =>
-  r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MINIMAL_STYLE) }))
-await page.route('**/brouter**', (r) => {
-  const req = r.request()
-  requests.push(`${req.method()} ${req.url()}`)
-  if (req.method() === 'POST') {
-    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ profileid: 'custom_e2e' }) })
-  }
-  // Honour maxSpeed so the client's capability probe sees a real difference,
-  // exactly as a server that supports profile: overrides would.
-  const maxSpeed = Number(/profile%3AmaxSpeed=(\d+)/.exec(req.url())?.[1] ?? 85)
-  const body = structuredClone(routeBody)
-  const lonlats = decodeURIComponent(/lonlats=([^&]+)/.exec(req.url())?.[1] ?? '')
-    .split('|')
-    .map((p) => p.split(',').map(Number))
-  if (lonlats.length > 2) {
-    // Follow the requested via points so round-trip generation is genuinely
-    // exercised rather than being handed the same answer every time.
-    const line = []
-    for (let i = 1; i < lonlats.length; i++) {
-      const [ax, ay] = lonlats[i - 1]
-      const [bx, by] = lonlats[i]
-      for (let s = 0; s < 40; s++) {
-        const t = s / 40
-        line.push([ax + (bx - ax) * t, ay + (by - ay) * t, 500 + Math.sin(t * 8) * 120])
-      }
+
+/**
+ * One handler for both browser contexts. Duplicating it let the mobile stub
+ * quietly ignore maxSpeed, which made the capability probe (correctly) decide
+ * the server did not support profile: overrides and put the degraded-server
+ * warning into the screenshot.
+ */
+function stubBRouter(record = false) {
+  return (r) => {
+    const req = r.request()
+    if (record) requests.push(`${req.method()} ${req.url()}`)
+    if (req.method() === 'POST') {
+      return r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ profileid: 'custom_e2e' }),
+      })
     }
-    line.push([...lonlats[lonlats.length - 1], 500])
-    body.features[0].geometry.coordinates = line
-    let metres = 0
-    for (let i = 1; i < line.length; i++) {
-      metres += Math.hypot((line[i][0] - line[i - 1][0]) * 75000, (line[i][1] - line[i - 1][1]) * 111320)
-    }
-    body.features[0].properties['track-length'] = String(Math.round(metres * 1.4))
+    // Honour maxSpeed so the client's capability probe sees a real difference,
+    // exactly as a server that supports profile: overrides would.
+    const maxSpeed = Number(/profile%3AmaxSpeed=(\d+)/.exec(req.url())?.[1] ?? 85)
+    const lonlats = decodeURIComponent(/lonlats=([^&]+)/.exec(req.url())?.[1] ?? '')
+      .split('|')
+      .map((p) => p.split(',').map(Number))
+
+    // A two-point request is a pass: tight bends, big climb. A generated loop
+    // gets gentler curves so the candidates differ from each other.
+    const line =
+      lonlats.length > 2
+        ? windingRoad(lonlats, { bendSpacingM: 4000, bendAmplitudeM: 900, climb: 900 })
+        : windingRoad(lonlats, { bendSpacingM: 900, bendAmplitudeM: 330, climb: 1100 })
+
+    return r.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(responseFor(line, maxSpeed)),
+    })
   }
-  body.features[0].properties['total-time'] = String(
-    Math.round(Number(body.features[0].properties['track-length']) / (maxSpeed / 3.6)),
-  )
-  return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
-})
+}
+
+const stubStyle = (r) =>
+  r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MINIMAL_STYLE) })
+
+await page.route('**/styles/liberty*', stubStyle)
+await page.route('**/brouter**', stubBRouter(true))
 
 await page.goto(BASE, { waitUntil: 'domcontentloaded' })
 await page.waitForFunction(() => document.querySelector('.maplibregl-canvas') !== null)
 await page.waitForTimeout(1200)
 
+// Zoom in first: at the default zoom two clicks are hundreds of kilometres
+// apart, which is not a road anybody rides in an afternoon.
+await page.mouse.move(820, 400)
+for (let i = 0; i < 5; i++) {
+  await page.mouse.wheel(0, -400)
+  await page.waitForTimeout(250)
+}
+await page.waitForTimeout(600)
+
 // Drop a start and a finish on the map.
 await page.mouse.click(700, 300)
 await page.waitForTimeout(300)
-await page.mouse.click(1000, 500)
+await page.mouse.click(1000, 520)
 
 await page.waitForSelector('.stat', { timeout: 10000 })
 await page.waitForTimeout(800)
@@ -148,6 +246,9 @@ const result = {
 }
 console.log(JSON.stringify(result, null, 2))
 
+await shot('planner')
+await shot('analysis', panel('Route'))
+
 // Change a preset and confirm a new request goes out with new criteria.
 const before = requests.length
 await page.getByRole('button', { name: 'Adventure', exact: true }).click()
@@ -161,6 +262,10 @@ console.log('after preset change:', {
 })
 console.log('degraded banner shown:', await page.locator('.warn--banner').count())
 
+await page.getByRole('button', { name: /Advanced/ }).click()
+await page.waitForTimeout(200)
+await shot('criteria', panel('Route style'))
+
 // Round-trip generation, through the UI.
 const genBefore = requests.length
 await page.getByRole('button', { name: /Generate round trip/ }).click()
@@ -172,6 +277,8 @@ console.log('generation:', {
   requestsUsed: requests.length - genBefore,
   uploadsUsed: requests.slice(genBefore).filter((r) => r.startsWith('POST')).length,
 })
+await shot('round-trip', panel('Round trip'))
+
 await page.locator('.candidates li button').first().click()
 await page.waitForTimeout(600)
 console.log('accepted loop waypoints:', await page.locator('.waypoints li .waypoints__name').allTextContents())
@@ -183,7 +290,24 @@ const [download] = await Promise.all([
 ])
 console.log('gpx download:', download.suggestedFilename())
 
-await page.screenshot({ path: '/tmp/e2e.png' })
+// Mobile: the sidebar becomes a bottom sheet under the map.
+const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } })
+mobile.on('pageerror', (e) => errors.push('mobile pageerror: ' + e.message))
+await mobile.route('**/styles/liberty*', stubStyle)
+await mobile.route('**/brouter**', stubBRouter())
+await mobile.goto(BASE, { waitUntil: 'domcontentloaded' })
+await mobile.waitForFunction(() => document.querySelector('.maplibregl-canvas') !== null)
+await mobile.waitForTimeout(1000)
+await mobile.mouse.click(150, 150)
+await mobile.waitForTimeout(300)
+await mobile.mouse.click(280, 300)
+await mobile.waitForSelector('.stat', { timeout: 10000 })
+await mobile.waitForTimeout(600)
+await mobile.screenshot({ path: `${SHOT_DIR}/mobile.png` })
+shots.push(`${SHOT_DIR}/mobile.png`)
+await mobile.close()
+
+console.log('screenshots:', shots)
 console.log('ERRORS:', errors)
 await browser.close()
 preview.kill()
