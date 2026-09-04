@@ -170,6 +170,11 @@ refreshed.
   may need splitting.
 - **No accounts or sync.** Saved routes live in `localStorage` in one browser and
   are lost when site data is cleared; sharing goes through the URL instead.
+- **`maxTrackGrade` only filters tracks that carry `tracktype` in OSM**, which
+  is roughly half of them. Ungraded tracks are handled by the Surface slider
+  instead — the profile assumes an untagged `highway=track` is unpaved, which is
+  right far more often than not but will occasionally penalise a sealed farm
+  road.
 - **No POI search yet** — no fuel, food, viewpoints or place search. Planned,
   deliberately out of scope for now.
 

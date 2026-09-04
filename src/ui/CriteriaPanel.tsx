@@ -133,8 +133,9 @@ export function CriteriaPanel() {
             </select>
           </label>
           <p className="hint">
-            Track grade is a hard limit — a rougher track is never used, however good the
-            rest of the route looks.
+            A hard limit on tracks that carry a grade in OpenStreetMap — a rougher one is
+            never used, however good the rest of the route looks. Ungraded tracks are
+            filtered by the Surface slider instead.
           </p>
         </div>
       )}

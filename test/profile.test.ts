@@ -140,6 +140,31 @@ describe('motorcycle.brf against BRouter lookups', () => {
     }
   })
 
+  it('treats an untagged track as unpaved, as the analysis does', () => {
+    // The router and src/analysis/waytags.ts must agree about what a bare
+    // `highway=track` is. They did not: the analysis called it unpaved while
+    // the profile left it at a neutral cost, so a loop generated with the
+    // Surface slider on Paved came back 7% track and 6% unpaved.
+    expect(MOTORCYCLE_PROFILE_TEXT).toMatch(
+      /assign\s+untagged_track\s*=\s*and\s+surface=\s+highway=track/,
+    )
+  })
+
+  it('folds untagged tracks into the unpaved predicate', () => {
+    expect(MOTORCYCLE_PROFILE_TEXT).toMatch(
+      /assign\s+assumed_unpaved\s*=\s*or\s+isunpaved\s+untagged_track/,
+    )
+  })
+
+  it('costs surface off assumed_unpaved, not isunpaved', () => {
+    // Switching this back to isunpaved would silently reopen the hole, since
+    // both predicates exist and either parses.
+    const surfacecost = /assign\s+surfacecost\b([\s\S]*?)\n\n/.exec(MOTORCYCLE_PROFILE_TEXT)?.[1]
+    expect(surfacecost, 'surfacecost block not found').toBeTruthy()
+    expect(surfacecost).toContain('assumed_unpaved')
+    expect(surfacecost).not.toMatch(/\bswitch\s+isunpaved\b/)
+  })
+
   it('declares both contexts BRouter requires', () => {
     expect(MOTORCYCLE_PROFILE_TEXT).toContain('---context:way')
     expect(MOTORCYCLE_PROFILE_TEXT).toContain('---context:node')

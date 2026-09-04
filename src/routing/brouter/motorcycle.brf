@@ -128,8 +128,16 @@ assign isunpaved = or surface=unpaved or surface=gravel or surface=fine_gravel
                    or surface=ground or surface=sand or surface=mud
                    or surface=grass surface=pebblestone
 
+# OSM tracks are usually unsurfaced, and usually carry no surface tag at all.
+# Treating "no surface tag" as merely unknown left an untagged track at a
+# neutral cost of 1.0, so the router took farm tracks while the rider had the
+# Surface slider on Paved -- and the analysis, which does assume an untagged
+# track is unpaved, then reported unpaved kilometres nobody asked for.
+assign untagged_track  = and surface= highway=track
+assign assumed_unpaved = or isunpaved untagged_track
+
 assign surfacecost
-       switch isunpaved  max 1.0 add 1.0 multiply 9.0 sub 1.0 up
+       switch assumed_unpaved  max 1.0 add 1.0 multiply 9.0 sub 1.0 up
        switch ispaved    add 1.0 paved_penalty
                          add 1.0 multiply 0.5 paved_penalty
 

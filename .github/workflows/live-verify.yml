@@ -14,6 +14,9 @@ on:
     paths:
       - 'test/e2e/live.e2e.mjs'
       - '.github/workflows/live-verify.yml'
+      # A profile change alters which roads get chosen, which only a live run
+      # against real OSM data can actually check.
+      - 'src/routing/brouter/motorcycle.brf'
 
 permissions:
   contents: write

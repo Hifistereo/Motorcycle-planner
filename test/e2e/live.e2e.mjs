@@ -392,10 +392,29 @@ async function phaseB() {
     // heaviest thing here; a timeout says more about the server than about us.
     warn('round trip generates real loops', 'no candidates within 4 minutes — most likely server load')
   }
+  let loop
   if (candidates > 0) {
     await page.locator('.candidates li button').first().click()
     await page.waitForTimeout(3000)
     await page.screenshot({ path: `${SHOT_DIR}/round-trip.png` })
+
+    // The preset in play here has its Surface slider on Paved. A generated loop
+    // that still runs down farm tracks is the bug this exists to catch: the
+    // router used to leave an untagged highway=track at a neutral cost while
+    // the analysis counted it as unpaved, and a 150 km Bormio loop came back
+    // 7% track and 6% unpaved.
+    //
+    // Tolerances rather than zero: a 30 m OSM classification oddity on a long
+    // alpine loop should not fail a run where the routing is behaving.
+    loop = await readStats(page)
+    const unpavedPct = num(loop.detail['Surface'] ?? '0')
+    const trackPct = loop.roadMix['track'] ?? 0
+    check(
+      'a paved preset does not route down untagged tracks',
+      unpavedPct <= 1 && trackPct <= 1,
+      `${unpavedPct}% unpaved, ${trackPct}% track over ${loop['Distance']} — ` +
+        `road mix ${JSON.stringify(loop.roadMix)}`,
+    )
   }
 
   check('no JavaScript errors', pageErrors.length === 0, pageErrors.join(' | ') || 'clean')
@@ -403,7 +422,7 @@ async function phaseB() {
   await browser.close()
   preview.kill()
 
-  return { stelvio, flat, curvy, candidates, summaries, tileOk }
+  return { stelvio, flat, curvy, loop, candidates, summaries, tileOk }
 }
 
 // ---------------------------------------------------------------------------
