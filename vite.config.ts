@@ -28,6 +28,11 @@ export default defineConfig({
       include: ['src/**'],
       exclude: ['src/main.tsx', 'src/**/*.d.ts'],
       reporter: ['text', 'html'],
+      // Set just under what the suite currently reaches, to be ratcheted up.
+      // The overall line figure is held down by the React components and
+      // MapView, which the browser e2e covers instead — everything else sits
+      // at 96-100%.
+      thresholds: { lines: 65, statements: 65, functions: 88, branches: 84 },
     },
   },
 })
