@@ -110,8 +110,10 @@ npm run dev
 | `npm run dev` | Development server |
 | `npm run build` | Production build into `dist/` |
 | `npm run test` | Unit tests |
+| `npm run test:coverage` | Unit tests with a coverage report |
 | `npm run typecheck` | Types only |
-| `npm run e2e` | Browser run against a stubbed BRouter and map style |
+| `npm run lint` | ESLint, type-aware |
+| `npm run e2e` | Builds, then drives a browser against a stubbed BRouter and map style |
 
 Set `SHOT_DIR=docs/screenshots` on the e2e run to refresh the images above.
 
@@ -136,7 +138,10 @@ service.
 `npm run e2e` builds the app, serves it, and drives a real browser with the
 network stubbed: clicking the map, the profile upload, criteria reaching the
 request as `profile:` overrides, route parsing and analysis, round-trip
-generation and GPX export. It needs `npx playwright install chromium` once.
+generation and GPX export. It asserts on all of it and exits 1 on a failed
+check, so it runs on every commit in `ci.yml`. It needs
+`npx playwright install chromium` once; set `CHROMIUM_PATH` if your browser
+lives somewhere Playwright will not find on its own.
 
 Configuration (`.env.local`):
 

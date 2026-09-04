@@ -144,6 +144,16 @@ const browser = await chromium.launch({
 })
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
 
+/**
+ * Same check harness as live.e2e.mjs. This run stubs BRouter and the tile
+ * server, so unlike that one there is no "the server is having a bad day"
+ * category: everything here is either right or a defect, and a FAIL exits 1.
+ */
+const results = []
+const measured = {}
+const check = (name, ok, detail = '') =>
+  results.push({ state: ok ? 'PASS' : 'FAIL', name, detail })
+
 const errors = []
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
 
@@ -249,7 +259,35 @@ const result = {
   routeRequests: requests.filter((r) => r.startsWith('GET')).length,
   sentCriteria: /profile%3Acurviness=(\d+)/.exec(requests.find((r) => r.startsWith('GET')) ?? '')?.[1],
 }
-console.log(JSON.stringify(result, null, 2))
+measured.plan = result
+
+check('two clicks on the map produce a route', result.routeLineOnMap, 'map canvas rendered')
+check(
+  'the stats panel is filled in',
+  /\d/.test(stats.Distance ?? '') && /\d/.test(stats.Twistiness ?? ''),
+  JSON.stringify(stats),
+)
+check(
+  'riding time is a real duration, not a stray "60 m"',
+  /^(—|\d+ m|\d+ h [0-5]\d m)$/.test(stats['Riding time'] ?? ''),
+  stats['Riding time'],
+)
+check('way tags reach the road mix', result.roadMix.length > 0, result.roadMix.join(', '))
+check('the elevation profile is drawn', result.hasElevationChart === 1)
+check(
+  'waypoints are named in order',
+  JSON.stringify(result.waypoints) === JSON.stringify(['Start', 'Finish']),
+  result.waypoints.join(', '),
+)
+// The profile is not a stock BRouter one, so it has to be uploaded — but once
+// per server, not once per request. This is the contract the unit tests cannot
+// prove, because they drive a single client instance.
+check('motorcycle.brf is uploaded exactly once', result.uploads === 1, `${result.uploads} uploads`)
+check(
+  'criteria ride along as profile: overrides',
+  result.sentCriteria === '70',
+  `curviness=${result.sentCriteria}`,
+)
 
 await shot('planner')
 await shot('analysis', panel('Route'))
@@ -259,13 +297,25 @@ const before = requests.length
 await page.getByRole('button', { name: 'Adventure', exact: true }).click()
 await page.waitForTimeout(1200)
 const after = requests.slice(before).find((r) => r.startsWith('GET')) ?? ''
-console.log('after preset change:', {
+const changed = {
   curviness: /profile%3Acurviness=(\d+)/.exec(after)?.[1],
   unpaved: /profile%3Aunpaved=(\d+)/.exec(after)?.[1],
   maxTracktype: /profile%3Amax_tracktype=(\d+)/.exec(after)?.[1],
   newUploads: requests.slice(before).filter((r) => r.startsWith('POST')).length,
-})
-console.log('degraded banner shown:', await page.locator('.warn--banner').count())
+}
+measured.afterPresetChange = changed
+
+check(
+  'a preset change reaches the server as new criteria',
+  changed.curviness === '60' && changed.unpaved === '100' && changed.maxTracktype === '4',
+  JSON.stringify(changed),
+)
+// The whole point of profile: overrides is that a slider move costs one GET.
+check('changing criteria does not re-upload the profile', changed.newUploads === 0)
+check(
+  'no degraded-parameters banner against a compliant server',
+  (await page.locator('.warn--banner').count()) === 0,
+)
 
 await page.getByRole('button', { name: /Advanced/ }).click()
 await page.waitForTimeout(200)
@@ -276,24 +326,49 @@ const genBefore = requests.length
 await page.getByRole('button', { name: /Generate round trip/ }).click()
 await page.waitForSelector('.candidates li', { timeout: 30000 })
 await page.waitForTimeout(400)
-console.log('generation:', {
+const generation = {
   candidates: await page.locator('.candidates li').count(),
   summaries: await page.locator('.candidates__body strong').allTextContents(),
   requestsUsed: requests.length - genBefore,
   uploadsUsed: requests.slice(genBefore).filter((r) => r.startsWith('POST')).length,
-})
+}
+measured.generation = generation
+
+check('round-trip generation offers three loops', generation.candidates === 3, JSON.stringify(generation.summaries))
+check('every candidate is summarised with a distance', generation.summaries.every((s) => /\d+ km/.test(s)))
+// Generation is the expensive path against a rate-limited public server, so the
+// request budget is part of the contract rather than an implementation detail.
+check(
+  'generation stays within its request budget',
+  generation.requestsUsed <= 8,
+  `${generation.requestsUsed} requests`,
+)
+check('generation does not re-upload the profile', generation.uploadsUsed === 0)
 await shot('round-trip', panel('Round trip'))
 
 await page.locator('.candidates li button').first().click()
 await page.waitForTimeout(600)
-console.log('accepted loop waypoints:', await page.locator('.waypoints li .waypoints__name').allTextContents())
+const loopWaypoints = await page.locator('.waypoints li .waypoints__name').allTextContents()
+measured.acceptedLoop = loopWaypoints
+check(
+  'an accepted loop is renamed as a plan',
+  loopWaypoints[0] === 'Start' &&
+    loopWaypoints[loopWaypoints.length - 1] === 'Finish' &&
+    loopWaypoints.slice(1, -1).every((n, i) => n === `Via ${i + 1}`),
+  loopWaypoints.join(', '),
+)
 
 // GPX export must produce a downloadable file.
 const [download] = await Promise.all([
   page.waitForEvent('download'),
   page.getByRole('button', { name: 'Export GPX' }).click(),
 ])
-console.log('gpx download:', download.suggestedFilename())
+measured.gpxDownload = download.suggestedFilename()
+check(
+  'GPX export downloads a .gpx file',
+  download.suggestedFilename().endsWith('.gpx'),
+  download.suggestedFilename(),
+)
 
 // Mobile: the sidebar becomes a bottom sheet under the map.
 const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } })
@@ -308,16 +383,29 @@ await mobile.waitForTimeout(300)
 await mobile.mouse.click(280, 300)
 await mobile.waitForSelector('.stat', { timeout: 10000 })
 await mobile.waitForTimeout(600)
+check('the mobile layout routes too', (await mobile.locator('.stat').count()) > 0)
 await mobile.screenshot({ path: `${SHOT_DIR}/mobile.png` })
 shots.push(`${SHOT_DIR}/mobile.png`)
 await mobile.close()
 
-console.log('screenshots:', shots)
-console.log('ERRORS:', errors)
+check('no page errors', errors.length === 0, errors.join('; '))
+
 await browser.close()
 preview.kill()
 
-if (errors.length) {
-  console.error('End-to-end run reported page errors')
+console.log('\n' + '='.repeat(72))
+for (const r of results) {
+  console.log(`${r.state.padEnd(4)}  ${r.name}${r.detail ? `\n        ${r.detail}` : ''}`)
+}
+console.log('-'.repeat(72))
+console.log('MEASURED ' + JSON.stringify(measured, null, 2))
+console.log('screenshots: ' + shots.join(', '))
+console.log('='.repeat(72))
+
+const failures = results.filter((r) => r.state === 'FAIL')
+if (failures.length) {
+  console.log(`\n${failures.length} check(s) failed:`)
+  for (const f of failures) console.log(`  - ${f.name}: ${f.detail}`)
   process.exit(1)
 }
+console.log(`\nAll ${results.length} checks passed.`)
