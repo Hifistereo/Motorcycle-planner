@@ -34,19 +34,42 @@ export function shapeMetrics(coords: Position[]): ShapeMetrics {
   const project = projector(line[0]!)
   const pts = line.map(project)
   const skip = Math.ceil(ADJACENCY_SKIP_M / SAMPLE_SPACING_M)
+  const closed = isClosed(pts)
 
   return {
-    overlapRatio: overlapRatio(pts, skip),
-    selfIntersections: countSelfIntersections(pts, skip),
+    overlapRatio: overlapRatio(pts, skip, closed),
+    selfIntersections: countSelfIntersections(pts, skip, closed),
     loopArea: (4 * Math.PI * enclosedArea(coords)) / (length * length),
   }
+}
+
+/** A route that finishes where it started — which every generated loop does. */
+function isClosed(pts: Array<[number, number]>): boolean {
+  const first = pts[0]!
+  const last = pts[pts.length - 1]!
+  const dx = last[0] - first[0]
+  const dy = last[1] - first[1]
+  return dx * dx + dy * dy <= OVERLAP_THRESHOLD_M * OVERLAP_THRESHOLD_M
+}
+
+/**
+ * How far apart two samples are along the route, counted in samples.
+ *
+ * On a loop the finish *is* the start, so samples at opposite ends of the array
+ * are neighbours on the road. Measuring separation by index alone read a loop
+ * closing on itself as retracing itself — a penalty every round trip paid
+ * simply for being a round trip.
+ */
+function separation(i: number, j: number, count: number, closed: boolean): number {
+  const d = Math.abs(j - i)
+  return closed ? Math.min(d, count - d) : d
 }
 
 /**
  * Share of samples that pass within OVERLAP_THRESHOLD_M of a non-adjacent part
  * of the same route. A uniform grid keeps this linear-ish rather than O(n^2).
  */
-function overlapRatio(pts: Array<[number, number]>, skip: number): number {
+function overlapRatio(pts: Array<[number, number]>, skip: number, closed: boolean): number {
   const cell = OVERLAP_THRESHOLD_M
   const grid = new Map<string, number[]>()
   const key = (x: number, y: number) => `${Math.floor(x / cell)},${Math.floor(y / cell)}`
@@ -71,7 +94,7 @@ function overlapRatio(pts: Array<[number, number]>, skip: number): number {
         const bucket = grid.get(`${cx + dx},${cy + dy}`)
         if (!bucket) continue
         for (const j of bucket) {
-          if (Math.abs(j - i) <= skip) continue
+          if (separation(i, j, pts.length, closed) <= skip) continue
           const q = pts[j]!
           const dxx = q[0] - p[0]
           const dyy = q[1] - p[1]
@@ -93,7 +116,11 @@ function overlapRatio(pts: Array<[number, number]>, skip: number): number {
  * that share a cell. The naive all-pairs version is O(n^2), which on a 600 km
  * route is well over a hundred million tests and locks up the browser.
  */
-function countSelfIntersections(pts: Array<[number, number]>, skip: number): number {
+function countSelfIntersections(
+  pts: Array<[number, number]>,
+  skip: number,
+  closed: boolean,
+): number {
   const cell = 500
   const buckets = new Map<string, number[]>()
   const add = (key: string, i: number) => {
@@ -121,7 +148,9 @@ function countSelfIntersections(pts: Array<[number, number]>, skip: number): num
       for (let n = m + 1; n < bucket.length; n++) {
         const i = bucket[m]!
         const j = bucket[n]!
-        if (Math.abs(j - i) < skip) continue
+        // The two adjacency rules in this file used to disagree by one: this
+        // was `< skip` while overlapRatio used `<= skip`.
+        if (separation(i, j, pts.length, closed) <= skip) continue
         // A segment pair can share several cells; only count the crossing once.
         const pairKey = i * pts.length + j
         if (counted.has(pairKey)) continue

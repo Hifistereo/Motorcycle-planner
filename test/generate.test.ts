@@ -77,6 +77,36 @@ describe('shape metrics', () => {
   })
 })
 
+describe('loop closure', () => {
+  const circle: Position[] = []
+  for (let a = 0; a <= 360; a += 1) {
+    const rad = (a * Math.PI) / 180
+    circle.push([11 + 0.15 * Math.cos(rad), 47 + 0.1 * Math.sin(rad)])
+  }
+
+  /**
+   * Adjacency was measured by array index, which cannot express that on a loop
+   * the finish is the start: the samples either side of the seam sit on the
+   * same piece of road but at opposite ends of the array, so every round trip
+   * was charged for retracing itself simply by being a round trip. A clean
+   * circle used to report an overlapRatio of 0.0021.
+   */
+  it('does not count a loop closing on itself as retracing', () => {
+    expect(shapeMetrics(circle).overlapRatio).toBe(0)
+  })
+
+  it('still catches a loop that genuinely doubles back', () => {
+    const there: Position[] = []
+    for (let i = 0; i <= 400; i++) there.push([11 + i * 0.0005, 47])
+    const outAndBack = [...there, ...[...there].reverse()]
+    expect(shapeMetrics(outAndBack).overlapRatio).toBeGreaterThan(0.5)
+  })
+
+  it('measures an open route by index as before', () => {
+    expect(shapeMetrics(circle.slice(0, 300)).overlapRatio).toBe(0)
+  })
+})
+
 describe('candidate scoring', () => {
   const loop: Position[] = []
   for (let a = 0; a <= 360; a += 2) {
