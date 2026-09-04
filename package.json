@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "e2e": "node test/e2e/planner.e2e.mjs"
+    "e2e": "node test/e2e/planner.e2e.mjs",
+    "verify:live": "node test/e2e/live.e2e.mjs"
   },
   "dependencies": {
     "lz-string": "^1.5.0",

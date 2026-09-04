@@ -115,6 +115,24 @@ npm run dev
 
 Set `SHOT_DIR=docs/screenshots` on the e2e run to refresh the images above.
 
+### Live verification
+
+`npm run verify:live` checks the app against a **real** BRouter server and real
+tiles, rather than stubs. It uploads `motorcycle.brf` to the server, confirms
+`profile:` overrides are honoured and that criteria actually change the chosen
+roads, checks which OSM tags come back in `WayTags`, then routes two roads with
+known character — the Stelvio Pass and the dead-flat Flevoland polder — and
+asserts the measured twistiness, climb and hairpin count describe them
+correctly.
+
+It exits 1 only on a defect in this code. A public server that is down, busy or
+rate-limiting produces a `SKIPPED` banner and exit 0, so a red build keeps
+meaning "we broke something".
+
+It also runs in CI (`.github/workflows/live-verify.yml`), on demand rather than
+on every commit, since it makes about fourteen requests to a free public
+service.
+
 `npm run e2e` builds the app, serves it, and drives a real browser with the
 network stubbed: clicking the map, the profile upload, criteria reaching the
 request as `profile:` overrides, route parsing and analysis, round-trip

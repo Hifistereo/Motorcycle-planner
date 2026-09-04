@@ -1,0 +1,85 @@
+name: Live verification
+
+# Hits brouter.de, a free public service, so this deliberately does NOT run on
+# every commit: once when the verification itself changes, and otherwise only
+# when somebody asks for it.
+on:
+  workflow_dispatch:
+    inputs:
+      commit_screenshots:
+        description: Commit the captured screenshots to docs/screenshots/live
+        type: boolean
+        default: true
+  push:
+    paths:
+      - 'test/e2e/live.e2e.mjs'
+      - '.github/workflows/live-verify.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: live-verify
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Build against the real services
+        run: npm run build
+        env:
+          VITE_BROUTER_URL: https://brouter.de/brouter
+          VITE_MAP_STYLE: https://tiles.openfreemap.org/styles/liberty
+
+      - name: Verify against real BRouter and real tiles
+        id: verify
+        run: node test/e2e/live.e2e.mjs
+        env:
+          VITE_BROUTER_URL: https://brouter.de/brouter
+          VITE_MAP_STYLE: https://tiles.openfreemap.org/styles/liberty
+          SHOT_DIR: live-shots
+
+      # Screenshots are worth having even when a check failed — the routed line
+      # is usually what explains the failure.
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-screenshots
+          path: live-shots/
+          if-no-files-found: warn
+
+      - name: Commit screenshots
+        if: always() && (github.event_name == 'push' || inputs.commit_screenshots)
+        run: |
+          set -eu
+          if [ -z "$(ls -A live-shots 2>/dev/null)" ]; then
+            echo "No screenshots captured; nothing to commit."
+            exit 0
+          fi
+          mkdir -p docs/screenshots/live
+          cp live-shots/*.png docs/screenshots/live/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/screenshots/live
+          if git diff --cached --quiet; then
+            echo "Screenshots unchanged."
+            exit 0
+          fi
+          git commit -m "Add live verification screenshots from real BRouter and OSM tiles
+
+          Captured by .github/workflows/live-verify.yml against
+          https://brouter.de/brouter and real map tiles."
+          git push origin HEAD:${{ github.ref_name }}
