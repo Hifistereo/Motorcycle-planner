@@ -1,0 +1,82 @@
+import type { Position } from '../types'
+import { haversine, resample } from './geo'
+
+export interface ElevationMetrics {
+  /** True when the geometry carried elevation at all. */
+  available: boolean
+  ascent: number
+  descent: number
+  minElevation: number
+  maxElevation: number
+  ascentPerKm: number
+  /** Steepest sustained gradient over ~100 m, as a fraction (0.08 = 8%). */
+  maxGradient: number
+  /** Mean absolute gradient, as a fraction. */
+  avgGradient: number
+}
+
+const EMPTY: ElevationMetrics = {
+  available: false,
+  ascent: 0,
+  descent: 0,
+  minElevation: 0,
+  maxElevation: 0,
+  ascentPerKm: 0,
+  maxGradient: 0,
+  avgGradient: 0,
+}
+
+/**
+ * SRTM-derived elevation is noisy at the metre scale, so gradients are measured
+ * over ~100 m windows and small wobbles are filtered out of the ascent total.
+ */
+const GRADIENT_WINDOW_M = 100
+const ASCENT_NOISE_M = 2
+
+export function elevationMetrics(coords: Position[]): ElevationMetrics {
+  if (coords.length < 2 || coords.some((c) => c[2] === undefined)) return { ...EMPTY }
+
+  const line = resample(coords, GRADIENT_WINDOW_M / 5)
+  const elevations = line.map((c) => c[2] as number)
+
+  let ascent = 0
+  let descent = 0
+  let anchor = elevations[0]!
+  for (const e of elevations) {
+    const delta = e - anchor
+    if (delta > ASCENT_NOISE_M) {
+      ascent += delta
+      anchor = e
+    } else if (delta < -ASCENT_NOISE_M) {
+      descent -= delta
+      anchor = e
+    }
+  }
+
+  const step = Math.max(1, Math.round(GRADIENT_WINDOW_M / (GRADIENT_WINDOW_M / 5)))
+  let maxGradient = 0
+  let gradientSum = 0
+  let gradientCount = 0
+  let length = 0
+  for (let i = 0; i + step < line.length; i++) {
+    const run = haversine(line[i]!, line[i + step]!)
+    if (run < 1) continue
+    const grade = Math.abs(elevations[i + step]! - elevations[i]!) / run
+    maxGradient = Math.max(maxGradient, grade)
+    gradientSum += grade
+    gradientCount++
+  }
+  for (let i = 1; i < line.length; i++) length += haversine(line[i - 1]!, line[i]!)
+
+  const km = Math.max(length / 1000, 1e-6)
+  return {
+    available: true,
+    ascent: Math.round(ascent),
+    descent: Math.round(descent),
+    minElevation: Math.round(Math.min(...elevations)),
+    maxElevation: Math.round(Math.max(...elevations)),
+    ascentPerKm: ascent / km,
+    maxGradient,
+    avgGradient: gradientCount ? gradientSum / gradientCount : 0,
+  }
+}

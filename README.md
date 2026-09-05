@@ -1,0 +1,171 @@
+# Motorcycle Planner
+
+A web route planner for motorcyclists, in the spirit of Kurviger and Stegra:
+pick how twisty, how small, how unpaved and how technical you want the roads,
+then either plan between waypoints or have a round trip generated for you.
+
+Built on [BRouter](https://brouter.de) and [OpenStreetMap](https://www.openstreetmap.org).
+No API keys, no account, no backend — it is a static site.
+
+## How it works
+
+OpenStreetMap has no "curviness" tag, and BRouter scores individual ways rather
+than the shape of the line they form. So the app works in two halves:
+
+```
+criteria  ->  motorcycle.brf + profile:<var> overrides   (bias the search)
+          ->  BRouter GeoJSON: geometry, elevation, way tags
+          ->  measure what actually came back               (curvature, surface, climb)
+          ->  score it against what was asked for           (ranks generated loops)
+```
+
+Two things are kept deliberately separate, because riders experience them
+separately:
+
+- **Curviness** is geometry — bend density, corner size, how much of the route
+  is long straights.
+- **Difficulty** is surface and terrain — `surface`, `smoothness`, `tracktype`,
+  gradient.
+
+A smooth alpine pass is very twisty and not difficult. A straight rutted gravel
+track is the reverse. Collapsing both into one number loses that.
+
+### Curvature is measured on a resampled line
+
+Polylines are digitised at very uneven vertex density, so counting raw heading
+changes would rate a finely-traced motorway as curvier than a coarsely-traced
+mountain road. Every measurement therefore runs on a line resampled to 20 m
+spacing, with headings taken over 40 m windows, and turning accumulated into
+whole bends before a 5° noise floor is applied — a floor applied per step would
+erase long sweepers, which turn through plenty of degrees a fraction at a time.
+
+### Round trips are skeletons, not circles
+
+`radius = target / 2π` mispredicts distance badly, because the start is not on
+that circle. Instead the generator places rotated loop skeletons (triangle, wide
+triangle, diamond, asymmetric). It measures the routed result and uses remaining
+requests to repair problematic vias and adjust distance.
+
+Generation now starts with four geographically spread candidates and shares an
+eight-GET budget across search, repair, distance adjustment and HTTP retries.
+Automatic vias at the ends of detected spurs are moved to their junctions and
+the complete route is recalculated; the track is never cut or joined by beelines.
+
+Candidates are filtered by the rider's out-and-back limit, then ranked with
+routes within ±15% of the target distance first. Near-duplicate options are
+removed. Results appear progressively and choosing one stops further work.
+
+Candidates are also scored on criteria match and shape:
+
+- **overlap**, the share of the route that retraces itself (catches "30 km out,
+  same 30 km back", which distance and surface scores cannot see),
+- **self-intersections**,
+- **enclosed area** relative to length.
+
+## The BRouter profile
+
+`src/routing/brouter/motorcycle.brf` is a new profile, not a fork of a bicycle
+one. Access rules and the cost model come from BRouter's own `moped.brf` (which
+already carries `motorcycle=` / `motor_vehicle=` handling); motorways are
+allowed, which `moped.brf` does not do. The tunable switch vocabulary follows
+`car-vario.brf`, but not its kinematic energy model — that optimises for
+efficiency, which is the wrong objective for a ride.
+
+Criteria are sent per request as `&profile:<var>=<value>`, so moving a slider
+costs one GET rather than a profile upload.
+
+Two details that are easy to get wrong, both verified against BRouter's source:
+
+- Overrides are injected via `Float.parseFloat`
+  (`BExpression.createAssignExpressionFromKeyValue`), so **booleans must be sent
+  as `1` / `0`**, never `true` / `false`.
+- A tag only appears in the response's `WayTags` column if the profile
+  references it — hence the `dummyUsage` assignments at the end of the way
+  context.
+
+`motorcycle.brf` is not a stock BRouter profile, so the client uploads it once
+per server (`POST /brouter/profile` → `custom_<id>`) and caches the id in
+`sessionStorage`.
+
+## Getting started
+
+```bash
+npm install
+cp .env.example .env.local   # optional
+npm run dev
+```
+
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Development server |
+| `npm run build` | Production build into `dist/` |
+| `npm run test` | Unit tests |
+| `npm run typecheck` | Types only |
+| `npm run e2e` | Browser run against a stubbed BRouter and map style |
+
+Run `npm run build` before `npm run e2e`. The latter serves the built app and drives a real browser with the
+network stubbed: clicking the map, the profile upload, criteria reaching the
+request as `profile:` overrides, route parsing and analysis, round-trip
+generation, cancellation, saving, mobile layout and GPX export. On Windows it uses
+installed Microsoft Edge; elsewhere run `npx playwright install chromium` once.
+Set `PLAYWRIGHT_EXECUTABLE_PATH` to use a specific browser executable.
+
+The live Riga integration check is opt-in because it uploads `motorcycle.brf`
+to the public routing server and makes several route requests. In PowerShell:
+
+```powershell
+$env:LIVE_BROUTER = '1'
+npx vitest run test/live.test.ts
+Remove-Item Env:LIVE_BROUTER
+```
+
+See [the September 2026 review](REVIEW.md) for verified fixes and remaining gaps.
+See [the out-and-back quality update](QUALITY-UPDATE.md) for the new controls,
+algorithm, performance measurements and live Riga results.
+
+Configuration (`.env.local`):
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VITE_BROUTER_URL` | `https://brouter.de/brouter` | Routing endpoint |
+| `VITE_MAP_STYLE` | OpenFreeMap Liberty | MapLibre style URL |
+
+### Self-hosting BRouter
+
+The public server is fine for trying this out and is the wrong thing to depend
+on for real use. BRouter runs as a standalone HTTP server; pointing
+`VITE_BROUTER_URL` at your own instance is the only change needed, and gives you
+control over concurrency, timeouts, request limits and how often the OSM data is
+refreshed.
+
+## Known limitations
+
+- **Curviness at routing time is a road-class proxy.** BRouter cannot see bend
+  geometry, so the profile biases towards the classes of road that tend to bend,
+  and true curvature is only measured afterwards. Routes will not match
+  Kurviger's, whose curvy routing is proprietary.
+- **Round-trip generation uses at most eight routing GETs**, including retries,
+  plus profile initialization. The default disallows detected out-and-back sections.
+  Enable **Allow out-and-back sections** to set a total kilometre allowance;
+  both directions and shared access near the start count. If no option meets the
+  limit, generation explains the limitation rather than silently relaxing it.
+- **Backtracking is a geometry estimate.** Exact reverse edges are combined with
+  direction-aware sampled matching (20 m spacing, 15 m proximity, 150° reversal,
+  at least 100 m continuous approximate matching). Nearby parallel roads can be
+  ambiguous without road identities. Analysis runs in a Web Worker in browsers.
+- **Surface analysis depends on the server returning way tags.** If the
+  `messages` block is missing, the app says so and falls back to geometry and
+  elevation only rather than implying a fully paved route.
+- **The public BRouter server has no SLA** — rate limits, route-length caps and
+  occasional downtime. Very long routes (roughly 500 km+, or many via points)
+  may need splitting.
+- **No accounts or sync.** Saved routes live in `localStorage` in one browser and
+  are lost when site data is cleared; sharing goes through the URL instead.
+- **No POI search yet** — no fuel, food, viewpoints or place search. Planned,
+  deliberately out of scope for now.
+
+## Licence and data
+
+Routing by BRouter, map data © OpenStreetMap contributors (ODbL). This project
+reimplements the *concepts* Kurviger and Stegra popularised; it contains none of
+their code, branding or assets.

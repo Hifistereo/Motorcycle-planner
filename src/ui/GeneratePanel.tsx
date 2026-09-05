@@ -1,0 +1,116 @@
+import { useState } from 'react'
+import { usePlanner } from '../state/store'
+import type { Direction } from '../types'
+import { DIFFICULTY_LABELS } from '../criteria/schema'
+import { km } from './format'
+
+const DIRECTIONS: Direction[] = ['any', 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+
+export function GeneratePanel() {
+  const [targetKm, setTargetKm] = useState(200)
+  const [direction, setDirection] = useState<Direction>('any')
+  const generation = usePlanner((s) => s.generation)
+  const generate = usePlanner((s) => s.generate)
+  const accept = usePlanner((s) => s.acceptCandidate)
+  const dismiss = usePlanner((s) => s.dismissCandidates)
+  const hasStart = usePlanner((s) => s.waypoints.length > 0)
+  const options = usePlanner((s) => s.roundTripOptions)
+  const setOptions = usePlanner((s) => s.setRoundTripOptions)
+
+  return (
+    <section className="panel">
+      <h2>Round trip</h2>
+
+      <label className="field">
+        <span className="field__label">
+          Target distance
+          <em>{targetKm} km</em>
+        </span>
+        <input
+          type="range"
+          min={30}
+          max={600}
+          step={10}
+          value={targetKm}
+          onChange={(e) => { const value = Number(e.target.value); dismiss(); setTargetKm(value)
+            if (options.maxOutAndBackM > value * 1000) setOptions({ maxOutAndBackM: value * 1000 }) }}
+        />
+      </label>
+
+      <label className="field">
+        <span className="field__label">Head out</span>
+        <select value={direction} onChange={(e) => { dismiss(); setDirection(e.target.value as Direction) }}>
+          {DIRECTIONS.map((d) => (
+            <option key={d} value={d}>
+              {d === 'any' ? 'Any direction' : d}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label className="field">
+        <span><input type="checkbox" checked={options.allowOutAndBack}
+          onChange={(e) => setOptions({ allowOutAndBack: e.target.checked })} /> Allow out-and-back sections</span>
+      </label>
+      {options.allowOutAndBack && <label className="field">
+        <span className="field__label">Maximum total out-and-back distance (km)</span>
+        <input type="number" min={0} max={targetKm} step={0.1} value={options.maxOutAndBackM / 1000}
+          onChange={(e) => setOptions({ maxOutAndBackM: Math.min(targetKm * 1000, Math.max(0, Number(e.target.value) * 1000)) })} />
+        <span className="hint">Both directions count, including access near the start: 4.5 km out + 4.5 km back = 9 km.</span>
+      </label>}
+      <button
+        type="button"
+        className="primary"
+        disabled={!hasStart || generation.running}
+        onClick={() => void generate({ targetDistanceM: targetKm * 1000, direction })}
+      >
+        {generation.running ? 'Generating…' : 'Generate round trip'}
+      </button>
+
+      {!hasStart && <p className="hint">Click the map to set where the loop starts.</p>}
+
+      {generation.running && (
+        <button type="button" className="link" onClick={dismiss}>Cancel generation</button>
+      )}
+
+      {generation.running && (
+        <p className="hint">
+          {generation.phase === 'repairing' ? 'Repairing out-and-back sections' : generation.phase === 'adjusting' ? 'Adjusting distance' : 'Searching for loops'}.
+          {' '}{generation.done} of up to 8 route requests used. You can use a result while the search continues.
+        </p>
+      )}
+
+      {generation.error && <p className="warn">{generation.error}</p>}
+
+      {generation.candidates.length > 0 && (
+        <>
+          <ul className="candidates">
+            {generation.candidates.map((c, i) => (
+              <li key={c.id}>
+                <span className={`candidates__swatch candidates__swatch--${i}`} />
+                <div className="candidates__body">
+                  <strong>
+                    {km(c.analysis.distance)} · {c.skeleton}
+                  </strong>
+                  <span>
+                    twistiness {c.analysis.curvature.twistiness} ·{' '}
+                    {DIFFICULTY_LABELS[c.analysis.difficulty.level]} ·{' '}
+                    {km(c.backtracking.totalM)} out-and-back (estimated) ·{' '}
+                    {c.distanceDeviation >= 0 ? '+' : ''}{Math.round(c.distanceDeviation * 100)}% from target
+                  </span>
+                  {Math.abs(c.distanceDeviation) > 0.15 && <span className="warn">Outside ±15% of target distance</span>}
+                </div>
+                <button type="button" disabled={!c.withinOutAndBackLimit} onClick={() => accept(c.id)}>
+                  Use
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="link" onClick={dismiss}>
+            Discard suggestions
+          </button>
+        </>
+      )}
+    </section>
+  )
+}
