@@ -18,9 +18,9 @@ const escapeXml = (s: string) => s.replace(/[&<>"']/g, (c) => XML_ESCAPES[c]!)
 const coord = (v: number) => v.toFixed(7)
 
 /**
- * Written as route points *and* a track: navigation units re-route from `rtept`
- * and would otherwise straighten out everything we planned, while the `trk`
- * preserves the exact line for anything that just draws it.
+ * Export calculated geometry as a track with named waypoint markers. Including
+ * a route as well can draw an extra straight line between stops in map apps.
+ * Fall back to route points only when no calculated geometry is available.
  */
 export function buildGpx(doc: GpxDocument): string {
   const wpts = doc.waypoints
@@ -52,16 +52,15 @@ export function buildGpx(doc: GpxDocument): string {
 <gpx version="1.1" creator="Motorcycle Planner" xmlns="http://www.topografix.com/GPX/1/1">
   <metadata><name>${escapeXml(doc.name)}</name></metadata>
 ${wpts}
-  <rte>
-    <name>${escapeXml(doc.name)}</name>
-${rtepts}
-  </rte>
-  <trk>
+${doc.track.length > 0 ? `  <trk>
     <name>${escapeXml(doc.name)}</name>
     <trkseg>
 ${trkpts}
     </trkseg>
-  </trk>
+  </trk>` : `  <rte>
+    <name>${escapeXml(doc.name)}</name>
+${rtepts}
+  </rte>`}
 </gpx>
 `
 }

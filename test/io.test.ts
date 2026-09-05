@@ -43,14 +43,51 @@ describe('GPX', () => {
     expect(parseGpx(gpx).waypoints[0]!.name).toBe('A & B')
   })
 
-  it('writes both route points and a track', () => {
-    // Navigation units re-route from rtept and would straighten out everything
-    // we planned; the trk preserves the exact line for anything that draws it.
-    const gpx = routeToGpx('Test', waypoints, { coordinates: track, distance: 0, segments: [] })
-    expect(gpx).toContain('<rte>')
-    expect(gpx).toContain('<trk>')
-    expect((gpx.match(/<rtept /g) ?? []).length).toBe(3)
-    expect((gpx.match(/<trkpt /g) ?? []).length).toBe(3)
+  it('exports a curved A–B track without a second route or closing line', () => {
+    const stops = [waypoints[0]!, waypoints[2]!]
+    const gpx = routeToGpx('Test', stops, { coordinates: track, distance: 0, segments: [] })
+    const xml = new DOMParser().parseFromString(gpx, 'application/xml')
+    expect(xml.querySelectorAll('trk')).toHaveLength(1)
+    expect(xml.querySelectorAll('trkseg')).toHaveLength(1)
+    expect(xml.querySelectorAll('rte, rtept')).toHaveLength(0)
+    expect(xml.querySelectorAll('wpt')).toHaveLength(2)
+    expect(parseGpx(gpx).track).toEqual(track)
+    expect(parseGpx(gpx).track.at(-1)).toEqual(track[2])
+  })
+
+  it('preserves intentionally closed tracks', () => {
+    const loop = [...track, track[0]!]
+    const gpx = routeToGpx('Loop', waypoints, { coordinates: loop, distance: 0, segments: [] })
+    expect(parseGpx(gpx).track).toEqual(loop)
+    expect(gpx).not.toContain('<rte>')
+  })
+
+  it.each([undefined, { coordinates: [], distance: 0, segments: [] }])(
+    'exports route points without an empty track when geometry is unavailable (%s)',
+    (route) => {
+      const gpx = routeToGpx('Stops', waypoints, route)
+      const xml = new DOMParser().parseFromString(gpx, 'application/xml')
+      expect(xml.querySelectorAll('rte')).toHaveLength(1)
+      expect(xml.querySelectorAll('rtept')).toHaveLength(3)
+      expect(xml.querySelectorAll('trk, trkseg, trkpt')).toHaveLength(0)
+      const parsed = parseGpx(gpx)
+      expect(parsed.name).toBe('Stops')
+      expect(parsed.track).toEqual([])
+      expect(parsed.waypoints.map(({ id: _id, ...point }) => point)).toEqual(
+        waypoints.map(({ id: _id, ...point }) => point),
+      )
+    },
+  )
+
+  it('still imports legacy files containing both route points and a track', () => {
+    const gpx = buildGpx({ name: 'Legacy', waypoints, track }).replace(
+      '</gpx>',
+      '<rte><rtept lat="47" lon="11"><name>A</name></rtept>' +
+        '<rtept lat="48" lon="12"><name>B</name></rtept></rte></gpx>',
+    )
+    const parsed = parseGpx(gpx)
+    expect(parsed.track).toEqual(track)
+    expect(parsed.waypoints.map((point) => point.name)).toEqual(['A', 'B'])
   })
 
   it('thins a track-only file down to usable via points', () => {
