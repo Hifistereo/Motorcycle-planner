@@ -477,8 +477,11 @@ export const usePlanner = create<PlannerState>((set, get) => {
         // A bad link pasted into a tab that is already in use costs nothing.
         if (get().waypoints.length > 0) return 'invalid'
       }
-      if (draft) showPlan(draft)
-      else {
+      if (draft) {
+        // Forward can lead here from a shared plan, and edits are the draft's again.
+        set({ draftKept: false })
+        showPlan(draft)
+      } else {
         const criteria = loadCriteria()
         if (criteria) set({ criteria, presetId: matchPreset(criteria) })
       }

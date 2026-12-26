@@ -139,6 +139,21 @@ describe('opening a shared link', () => {
     expect(location.pathname).toBe('/Motorcycle-planner/')
   })
 
+  it('keeps saving the draft after Back to the shared plan and Forward again', async () => {
+    saveDraft(mine)
+    const { store } = await openAt(linkTo(loop))
+    store.getState().openDraft()
+    // Back and Forward change the address and fire hashchange, as App handles.
+    history.replaceState(null, '', `/Motorcycle-planner/${linkTo(loop)}`)
+    store.getState().openPage()
+    expect(store.getState().draftKept).toBe(true)
+    history.replaceState(null, '', '/Motorcycle-planner/')
+    store.getState().openPage()
+    expect(store.getState().draftKept).toBe(false)
+    store.getState().addWaypoint(25, 57)
+    expect(loadDraft()?.waypoints).toHaveLength(3)
+  })
+
   it('starts keeping the shared plan once the draft is discarded', async () => {
     saveDraft(mine)
     const { store } = await openAt(linkTo(loop))
