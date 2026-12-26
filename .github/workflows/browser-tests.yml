@@ -1,4 +1,4 @@
-name: Mobile browser tests
+name: Browser tests
 
 # Emulated phones in Chromium and WebKit, not physical devices. A check that a
 # browser cannot run is reported as UNVERIFIED, never as passed; if the map
@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  mobile:
+  browser:
     name: ${{ matrix.browser }} at ${{ matrix.base }}
     runs-on: ubuntu-latest
     strategy:
@@ -35,7 +35,11 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx playwright install --with-deps ${{ matrix.browser }}
+      # The desktop planner and its regressions, which run in Chromium only.
+      - run: npm run e2e
+        if: matrix.browser == 'chromium'
       - run: node test/e2e/mobile.e2e.mjs
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

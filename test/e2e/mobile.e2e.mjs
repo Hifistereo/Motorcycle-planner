@@ -1,6 +1,6 @@
 /**
- * Phone layout, touch and base-path checks against the built app, with the
- * routing server and map style stubbed.
+ * Phone layout, touch, sharing, draft and base-path checks against the built
+ * app, with the routing server and map style stubbed.
  *
  *   npm run build && node test/e2e/mobile.e2e.mjs
  *
@@ -18,7 +18,8 @@
  */
 import { chromium, webkit } from 'playwright'
 import { spawn } from 'node:child_process'
-import { appendFile, mkdir } from 'node:fs/promises'
+import { appendFile, mkdir, readFile } from 'node:fs/promises'
+import lz from 'lz-string'
 import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 
@@ -85,8 +86,13 @@ function routeBody(url) {
     return Array.from({ length: 50 }, (_, s) => [
       fromLon + ((lon - fromLon) * s) / 49, fromLat + ((lat - fromLat) * s) / 49, 20 + s])
   })
+  const metres = coordinates.slice(1).reduce((sum, [lon, lat], i) =>
+    sum + Math.hypot((lon - coordinates[i][0]) * 60800, (lat - coordinates[i][1]) * 111320), 0)
+  // The time follows the requested speed, or the app would conclude that this
+  // server ignores criteria.
+  const speed = Number(new URL(url).searchParams.get('profile:maxSpeed') ?? 80)
   return { type: 'FeatureCollection', features: [{ type: 'Feature',
-    properties: { 'track-length': '42000', 'filtered ascend': '50', 'total-time': '3600' },
+    properties: { 'track-length': String(Math.round(metres)), 'filtered ascend': '50', 'total-time': String(Math.round(metres / speed * 3.6)) },
     geometry: { type: 'LineString', coordinates } }] }
 }
 
@@ -96,10 +102,12 @@ const browser = await launcher.launch(
   ENGINE === 'chromium' && process.env.PLAYWRIGHT_EXECUTABLE_PATH
     ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {})
 
-async function open(viewport, touch = true) {
-  const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: 2 })
+async function open(viewport, touch = true, { hash = '', init, ...options } = {}) {
+  const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: 2, ...options })
+  if (init) await context.addInitScript(init)
   const page = await context.newPage()
-  const seen = { assets: [], workers: [], errors: [], blobs: 0 }
+  /** `mode` and `delay` steer the routing stub; `gets` is what it was asked. */
+  const seen = { assets: [], workers: [], errors: [], blobs: 0, gets: [], mode: 'ok', delay: 0 }
   page.on('worker', (w) => seen.workers.push(w.url()))
   page.on('pageerror', (e) => seen.errors.push(e.message))
   page.on('response', (r) => {
@@ -110,11 +118,15 @@ async function open(viewport, touch = true) {
     else if (url.origin === new URL(BASE).origin) seen.assets.push({ path: url.pathname, status: r.status() })
   })
   await page.route('**/styles/liberty*', (r) => r.fulfill({ json: STYLE }))
-  await page.route('**/brouter**', (r) => {
+  await page.route('**/brouter**', async (r) => {
     if (r.request().method() === 'POST') return r.fulfill({ json: { profileid: 'custom_mobile' } })
-    return r.fulfill({ json: routeBody(r.request().url()) })
+    seen.gets.push(new URL(r.request().url()).searchParams)
+    if (seen.delay) await sleep(seen.delay)
+    // A superseded request may already be gone.
+    return r.fulfill(seen.mode === 'ok' ? { json: routeBody(r.request().url()) }
+      : { status: 400, body: 'the server is having a bad day' }).catch(() => {})
   })
-  await page.goto(BASE, { waitUntil: 'load' })
+  await page.goto(BASE + hash, { waitUntil: 'load' })
   return { context, page, seen }
 }
 
@@ -129,6 +141,57 @@ const shoot = async (page, name) => {
 }
 const label = ({ width, height }) => `${width}x${height}`
 const points = (page) => page.locator('.waypoints li').count()
+
+/** A plan as a link carries it: stops in 1e-5 degrees, each relative to the last. */
+const link = (stops, { c = [90, 65, 0, 2, 1, 11], ...extras } = {}) => '#r=' + lz.compressToEncodedURIComponent(JSON.stringify({
+  v: 1, c, n: stops.map((s) => s[2]),
+  w: stops.flatMap(([lon, lat], i) => {
+    const [fromLon, fromLat] = stops[i - 1] ?? [0, 0]
+    return [Math.round(lon * 1e5) - Math.round(fromLon * 1e5), Math.round(lat * 1e5) - Math.round(fromLat * 1e5)]
+  }), ...extras }))
+const RIGA = [[24.1052, 56.9496, 'Rīga'], [24.349, 57.12, 'Ķegums'], [24.6, 56.82, 'Līgatne']]
+const LIEPAJA = [[21.01, 56.51, 'Liepāja'], [21.56, 57.39, 'Ventspils']]
+const names = (page) => page.locator('.waypoints__name').allTextContents()
+const button = (page, name) => page.getByRole('button', { name, exact: true })
+const routed = (page) => page.locator('.stat').first().waitFor({ state: 'attached', timeout: 10_000 })
+const showPanel = async (page) => {
+  if (await button(page, 'Show panel').isVisible()) await button(page, 'Show panel').tap()
+}
+/** Playwright's own settle time: the camera moves for 0.6 s after a plan loads. */
+const cameraStill = (page) => page.waitForTimeout(900)
+/** Pixels in the colour of the planned route, as the rider would see them. */
+async function routePixels(page) {
+  const png = (await page.locator('.content').screenshot()).toString('base64')
+  return page.evaluate(async (data) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${data}`
+    await image.decode()
+    const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height })
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(image, 0, 0)
+    const { data: px } = ctx.getImageData(0, 0, image.width, image.height)
+    let n = 0
+    for (let i = 0; i < px.length; i += 4) {
+      if (Math.abs(px[i] - 255) < 12 && Math.abs(px[i + 1] - 107) < 25 && Math.abs(px[i + 2] - 53) < 25) n++
+    }
+    return n
+  }, png)
+}
+/** Stand-ins for the phone's own share sheet, which no automated browser opens. */
+const shareSheet = (behaviour) => `
+  window.shared = []
+  Object.defineProperty(navigator, 'canShare', { configurable: true, value: (d) => !d.files || ${behaviour !== 'no-files'} })
+  Object.defineProperty(navigator, 'share', { configurable: true, value: ${behaviour === 'missing' ? 'undefined' : `async (d) => {
+    if (!navigator.userActivation?.isActive) throw new DOMException('no tap', 'NotAllowedError')
+    if (${behaviour === 'cancel'}) throw new DOMException('cancelled', 'AbortError')
+    window.shared.push({ title: d.title, url: d.url, files: await Promise.all((d.files ?? []).map(async (f) => [f.name, f.type, await f.text()])) })
+  }`} })`
+const clipboard = (works) => `
+  window.copied = []
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => {
+    if (!${works}) throw new DOMException('blocked', 'NotAllowedError')
+    window.copied.push(t)
+  } } })`
 
 try {
   // --- can this browser draw the map at all? --------------------------------
@@ -255,6 +318,311 @@ try {
         await page.waitForFunction(() => document.querySelectorAll('.waypoints li').length === 1, null, { timeout: 5000 })
       } finally { await context.close() }
     })
+
+  // --- sharing ---------------------------------------------------------------
+  check('a shared route opens in a clean browser with the same stops and criteria', noMap, async () => {
+    const sender = await open(PHONES[1], true, { hash: link(RIGA, { l: [150000, 2], h: 75 }), init: shareSheet('ok') })
+    let url
+    try {
+      await routed(sender.page)
+      await showPanel(sender.page)
+      await sender.page.getByRole('slider').first().fill('40')
+      await sender.page.waitForTimeout(400)
+      await sender.page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Share route' && !b.disabled))
+      await button(sender.page, 'Share route').tap()
+      const [sent] = await sender.page.evaluate(() => window.shared)
+      assert.equal(sent.title, 'Motorcycle Planner')
+      url = sent.url
+      assert.ok(url.startsWith(`${BASE}#r=`), `${url} keeps the page path`)
+    } finally { await sender.context.close() }
+
+    const { context, page, seen } = await open(PHONES[1], true, { hash: url.slice(BASE.length) })
+    try {
+      await routed(page)
+      await cameraStill(page)
+      assert.equal(await button(page, 'Show panel').isVisible(), true, 'a phone opens on the map')
+      assert.ok(await routePixels(page) > 200, 'the route is drawn on the map')
+      await shoot(page, 'shared-link')
+      // Once per visit the client also asks for the same points at two extreme
+      // speeds, to learn whether the server honours criteria.
+      const plans = seen.gets.filter((q) => !['25', '250'].includes(q.get('profile:maxSpeed')))
+      assert.equal(plans.length, 1, 'routed once, nothing generated')
+      assert.equal(plans[0].get('heading'), '75')
+      await showPanel(page)
+      assert.deepEqual(await names(page), ['Rīga', 'Ķegums', 'Līgatne'])
+      assert.equal(await page.getByRole('slider').first().inputValue(), '40')
+      await button(page, 'Export GPX').scrollIntoViewIfNeeded()
+      await shoot(page, 'share-panel')
+
+      await page.reload()
+      await routed(page)
+      await showPanel(page)
+      assert.deepEqual(await names(page), ['Rīga', 'Ķegums', 'Līgatne'])
+      const [file] = await Promise.all([page.waitForEvent('download'), button(page, 'Export GPX').tap()])
+      const gpx = await readFile(await file.path(), 'utf8')
+      assert.match(gpx, /<trkpt/)
+      assert.match(gpx, /Ķegums/)
+      assert.deepEqual(seen.errors, [])
+    } finally { await context.close() }
+  })
+  check('cancelling the share sheet says nothing; without one the link is copied', noMap, async () => {
+    for (const [sheet, works, expected] of [['cancel', true, 'nothing'], ['missing', true, 'copied'], ['missing', false, 'manual']]) {
+      const { context, page } = await open(PHONES[0], true, { hash: link(RIGA), init: shareSheet(sheet) + clipboard(works) })
+      try {
+        await routed(page)
+        await showPanel(page)
+        await button(page, 'Share route').tap()
+        await page.waitForTimeout(300)
+        const field = page.locator('input.manual-link')
+        assert.equal(await page.getByText('Link copied.').count(), expected === 'copied' ? 1 : 0, `${expected}: message`)
+        assert.equal(await field.count(), expected === 'manual' ? 1 : 0, `${expected}: link field`)
+        const url = expected === 'copied' ? (await page.evaluate(() => window.copied))[0]
+          : expected === 'manual' ? await field.inputValue() : `${BASE}#r=`
+        assert.ok(url.startsWith(`${BASE}#r=`))
+        assert.deepEqual(await page.evaluate(() => window.copied.length), expected === 'copied' ? 1 : 0)
+      } finally { await context.close() }
+    }
+  })
+  check('Share GPX hands over the file, or downloads it where files cannot be shared', noMap, async () => {
+    for (const sheet of ['ok', 'no-files']) {
+      const { context, page } = await open(PHONES[0], true, { hash: link(RIGA), init: shareSheet(sheet) })
+      try {
+        await routed(page)
+        await showPanel(page)
+        await page.getByPlaceholder('Route name').fill('Vidzemes loks')
+        const download = sheet === 'ok' ? undefined : page.waitForEvent('download')
+        await button(page, 'Share GPX').tap()
+        const [name, body] = download
+          ? [(await download).suggestedFilename(), await readFile(await (await download).path(), 'utf8')]
+          : await page.waitForFunction(() => window.shared[0]?.files[0]).then((h) => h.jsonValue()).then(([n, , text]) => [n, text])
+        assert.equal(name, 'Vidzemes-loks.gpx')
+        assert.match(body, /<trkpt/)
+      } finally { await context.close() }
+    }
+  })
+  check('sharing and export are off until there is a finished route', noMap, async () => {
+    const { context, page, seen } = await open(PHONES[1], true, { hash: link(RIGA) })
+    const enabled = async () => {
+      const states = await Promise.all(['Share route', 'Copy link', 'Share GPX', 'Export GPX', 'Export GeoJSON']
+        .map((name) => button(page, name).isEnabled()))
+      assert.ok(states.every((s) => s === states[0]), `all five agree: ${states}`)
+      return states[0]
+    }
+    try {
+      await routed(page)
+      await showPanel(page)
+      assert.equal(await enabled(), true, 'finished route')
+      seen.delay = 1200
+      await page.getByRole('slider').first().fill('10')
+      await page.waitForTimeout(600)
+      assert.equal(await enabled(), false, 'while routing')
+      await page.waitForTimeout(1200)
+      seen.delay = 0
+      await button(page, 'Generate round trip').tap()
+      await page.waitForSelector('.candidates li')
+      assert.equal(await enabled(), false, 'while suggestions wait')
+      await button(page, 'Generate round trip').waitFor()
+      assert.equal(await enabled(), false, 'suggestions found but none chosen')
+      seen.mode = 'fail'
+      await page.getByRole('slider').first().fill('20')
+      await page.waitForTimeout(900)
+      assert.equal(await enabled(), false, 'after a failure')
+    } finally { await context.close() }
+  })
+  check('a damaged link is explained; a routing failure keeps the stops and offers Retry', noMap, async () => {
+    const bad = await open(PHONES[1], true, { hash: '#r=not-a-route' })
+    try {
+      await bad.page.getByText('This route link is damaged or incomplete').waitFor()
+      assert.equal(bad.seen.gets.length, 0)
+      await shoot(bad.page, 'invalid-link')
+      await button(bad.page, 'OK').tap()
+      assert.equal(await bad.page.locator('.map-notice').count(), 0)
+    } finally { await bad.context.close() }
+
+    const { context, page, seen } = await open(PHONES[1])
+    try {
+      seen.mode = 'fail'
+      // The same tab: opening a link here must work without a reload.
+      await page.evaluate((hash) => { location.hash = hash }, link(RIGA))
+      await button(page, 'Retry').first().waitFor()
+      assert.equal(await page.getByText('damaged or incomplete').count(), 0)
+      await shoot(page, 'routing-failed')
+      seen.mode = 'ok'
+      await button(page, 'Retry').first().tap()
+      await routed(page)
+      await showPanel(page)
+      assert.deepEqual(await names(page), ['Rīga', 'Ķegums', 'Līgatne'])
+    } finally { await context.close() }
+  })
+
+  // --- draft and stored data ---------------------------------------------------
+  check('a draft survives a reload and waits behind a shared link', noMap, async () => {
+    const { context, page, seen } = await open(PHONES[1])
+    try {
+      await page.waitForTimeout(500)
+      await page.touchscreen.tap(120, 200)
+      await page.waitForTimeout(400)
+      await page.touchscreen.tap(260, 300)
+      await routed(page)
+      const before = await page.locator('.waypoints__coords').allTextContents()
+      await page.reload()
+      await routed(page)
+      assert.deepEqual(await page.locator('.waypoints__coords').allTextContents(), before)
+
+      await page.evaluate((hash) => { location.hash = hash }, link(LIEPAJA))
+      await button(page, 'Open my draft').waitFor()
+      await cameraStill(page)
+      await shoot(page, 'draft-kept')
+      await showPanel(page)
+      assert.deepEqual(await names(page), ['Liepāja', 'Ventspils'])
+      await button(page, 'Remove Ventspils').tap()
+      await button(page, 'Open my draft').tap()
+      assert.deepEqual(await page.locator('.waypoints__coords').allTextContents(), before)
+      assert.equal(new URL(page.url()).hash, '')
+      assert.deepEqual(seen.errors, [])
+    } finally { await context.close() }
+  })
+  check('blocked storage does not stop planning, and the rider is told', noMap, async () => {
+    const { context, page, seen } = await open(PHONES[1], true, { init: `
+      for (const area of ['localStorage', 'sessionStorage']) Object.defineProperty(window, area, { get() { throw new DOMException('blocked', 'SecurityError') } })` })
+    try {
+      await page.waitForTimeout(500)
+      await page.touchscreen.tap(120, 200)
+      await page.waitForTimeout(400)
+      await page.touchscreen.tap(260, 300)
+      await routed(page)
+      assert.ok(await page.getByText('This browser is not keeping your plan').isVisible())
+      assert.deepEqual(seen.errors, [])
+    } finally { await context.close() }
+  })
+  check('stored data can be cleared and stays cleared', noMap, async () => {
+    const { context, page } = await open(PHONES[1], true, { hash: link(RIGA) })
+    try {
+      await routed(page)
+      await showPanel(page)
+      await button(page, 'Save').tap()
+      assert.equal(await page.locator('.saved li').count(), 1)
+      await button(page, 'Clear stored data').tap()
+      await button(page, 'Delete everything').tap()
+      await page.getByText('Stored data cleared.').waitFor()
+      await page.waitForTimeout(600)
+      assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), [])
+      await page.reload()
+      assert.equal(await points(page), 0)
+      assert.equal(await page.locator('.saved li').count(), 0)
+    } finally { await context.close() }
+  })
+
+  // --- map -----------------------------------------------------------------------
+  check('the map opens on Latvia, then where it was left', noMap, async () => {
+    const { context, page } = await open(DESKTOP, false)
+    const tapCentre = async () => {
+      const { map } = await boxes(page)
+      await page.mouse.click(map.x + map.width / 2, map.y + map.height / 2)
+      return (await page.locator('.waypoints__coords').last().textContent()).match(/-?\d+\.\d+/g).map(Number)
+    }
+    const close = ([a, b], [c, d], what) => assert.ok(Math.abs(a - c) < 0.05 && Math.abs(b - d) < 0.05, `${what}: ${a}, ${b}`)
+    try {
+      await page.waitForTimeout(500)
+      const first = await tapCentre()
+      close([...first].sort((a, b) => a - b), [24.1052, 56.9496], 'Riga')
+      await button(page, 'Clear').click()
+      const { map } = await boxes(page)
+      await page.mouse.move(map.x + 500, map.y + 300)
+      await page.mouse.down()
+      await page.mouse.move(map.x + 300, map.y + 200, { steps: 8 })
+      await page.waitForTimeout(200) // let go while still, so the map does not glide on
+      await page.mouse.up()
+      await page.waitForTimeout(500)
+      const moved = await tapCentre()
+      assert.ok(Math.abs(moved[0] - first[0]) + Math.abs(moved[1] - first[1]) > 0.2, 'the map moved')
+      await button(page, 'Clear').click()
+      await page.reload()
+      await page.waitForTimeout(500)
+      close(await tapCentre(), moved, 'after a reload')
+    } finally { await context.close() }
+  })
+  check('My location asks only when tapped, and a refusal is explained', noMap, async () => {
+    const count = `
+      window.asked = 0
+      const real = navigator.geolocation.getCurrentPosition.bind(navigator.geolocation)
+      Object.defineProperty(navigator.geolocation, 'getCurrentPosition', { value: (...a) => { window.asked++; return real(...a) } })`
+    const allowed = await open(PHONES[1], true, { init: count, permissions: ['geolocation'], geolocation: { latitude: 57.31, longitude: 25.27 } })
+    try {
+      await allowed.page.waitForTimeout(500)
+      assert.equal(await allowed.page.evaluate(() => window.asked), 0, 'not asked on load')
+      await button(allowed.page, 'My location').tap()
+      await allowed.page.locator('.my-location').waitFor()
+      await cameraStill(allowed.page)
+      const dot = await allowed.page.locator('.my-location').boundingBox()
+      const { map } = await boxes(allowed.page)
+      near(dot.x + dot.width / 2, map.x + map.width / 2, 'dot in the middle')
+      await allowed.page.touchscreen.tap(dot.x + dot.width / 2, dot.y + dot.height / 2)
+      await allowed.page.waitForFunction(() => document.querySelectorAll('.waypoints li').length === 1)
+    } finally { await allowed.context.close() }
+
+    const refused = await open(PHONES[1], true, { init: `
+      Object.defineProperty(navigator.geolocation, 'getCurrentPosition', { value: (_ok, fail) => fail({ code: 1, PERMISSION_DENIED: 1, TIMEOUT: 3 }) })` })
+    try {
+      await refused.page.waitForTimeout(500)
+      await button(refused.page, 'My location').tap()
+      await refused.page.locator('.map-actions [role=alert], .map-actions [role=status]').first().waitFor()
+      await shoot(refused.page, 'location-refused')
+      await refused.page.touchscreen.tap(120, 250)
+      await refused.page.waitForFunction(() => document.querySelectorAll('.waypoints li').length === 1)
+    } finally { await refused.context.close() }
+  })
+  check('a stop can be added between two others by touch, and Fit route brings it all back', noMap, async () => {
+    const { context, page, seen } = await open(PHONES[1], true, { hash: link(RIGA) })
+    try {
+      await routed(page)
+      await cameraStill(page)
+      await showPanel(page)
+      await page.waitForTimeout(400)
+      await button(page, 'Add a stop after Rīga').tap()
+      await page.getByText('Tap the map to add a stop between Rīga and Ķegums').waitFor()
+      await shoot(page, 'insert-stop')
+      await page.touchscreen.tap(60, 250)
+      await page.waitForFunction(() => document.querySelectorAll('.waypoints li').length === 4)
+      assert.deepEqual(await names(page), ['Rīga', 'Via 1', 'Ķegums', 'Līgatne'])
+      assert.equal(await page.locator('.map-notice').count(), 0)
+      await page.waitForTimeout(900)
+      await page.getByRole('button', { name: 'Zoom in' }).tap()
+      await page.waitForTimeout(500)
+      await page.getByRole('button', { name: 'Zoom in' }).tap()
+      await page.waitForTimeout(500)
+      await button(page, 'Fit route').tap()
+      await cameraStill(page)
+      const { map } = await boxes(page)
+      for (const pin of await page.locator('.maplibregl-marker').all()) {
+        const box = await pin.boundingBox()
+        assert.ok(box.x >= 0 && box.x + box.width <= map.width && box.y >= 0 && box.y + box.height <= map.y + map.height, 'every stop is in view')
+        const covered = await page.evaluate(({ x, y }) => !document.elementFromPoint(x, y)?.closest('.maplibregl-marker'),
+          { x: box.x + box.width / 2, y: box.y + 12 })
+        assert.equal(covered, false, 'no button sits on top of a stop')
+      }
+      assert.deepEqual(seen.errors, [])
+    } finally { await context.close() }
+  })
+
+  // --- older browsers ----------------------------------------------------------
+  check('works without AbortSignal.any and AbortSignal.timeout', noMap, async () => {
+    const { context, page, seen } = await open(PHONES[1], true, { hash: link(RIGA), init: 'delete AbortSignal.any; delete AbortSignal.timeout' })
+    try {
+      await routed(page)
+      assert.equal(await page.evaluate(() => 'any' in AbortSignal || 'timeout' in AbortSignal), false)
+      assert.deepEqual(seen.errors, [])
+    } finally { await context.close() }
+  })
+  check('without WebGL the rest of the app still starts and says why there is no map', undefined, async () => {
+    const { context, page } = await open(PHONES[1], true, { init: `
+      const real = HTMLCanvasElement.prototype.getContext
+      HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : real.call(this, kind, ...rest) }` })
+    try {
+      await page.getByText('This browser cannot draw the map').waitFor({ timeout: 5000 })
+      assert.ok(await page.getByRole('heading', { name: 'Motorcycle Planner' }).isVisible())
+    } finally { await context.close() }
+  })
 
   // --- base path ---------------------------------------------------------------
   check(`every file loads from ${BASE_PATH}`, undefined, async () => {
