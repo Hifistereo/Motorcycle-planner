@@ -44,7 +44,7 @@ async function run({ name, needs, fn }) {
     // A check may return a note to print beside its result.
     return { status: 'PASS', name, detail: await fn() }
   } catch (err) {
-    return { status: 'FAIL', name, detail: err.message.split('\n').slice(0, 4).join(' ') }
+    return { status: 'FAIL', name, detail: err.message.replace(/\s+/g, ' ').slice(0, 600) }
   }
 }
 
@@ -151,6 +151,13 @@ const link = (stops, { c = [90, 65, 0, 2, 1, 11], ...extras } = {}) => '#r=' + l
   }), ...extras }))
 const RIGA = [[24.1052, 56.9496, 'Rīga'], [24.349, 57.12, 'Ķegums'], [24.6, 56.82, 'Līgatne']]
 const LIEPAJA = [[21.01, 56.51, 'Liepāja'], [21.56, 57.39, 'Ventspils']]
+/** WebKit can finish a tap before the page has handled it, so give the result a moment. */
+async function eventually(assertion) {
+  for (const end = Date.now() + 3000; ;) {
+    try { return await assertion() } catch (err) { if (Date.now() > end) throw err }
+    await sleep(50)
+  }
+}
 const names = (page) => page.locator('.waypoints__name').allTextContents()
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const routed = (page) => page.locator('.stat').first().waitFor({ state: 'attached', timeout: 10_000 })
@@ -436,7 +443,7 @@ try {
       assert.equal(bad.seen.gets.length, 0)
       await shoot(bad.page, 'invalid-link')
       await button(bad.page, 'OK').tap()
-      assert.equal(await bad.page.locator('.map-notice').count(), 0)
+      await eventually(async () => assert.equal(await bad.page.locator('.map-notice').count(), 0))
     } finally { await bad.context.close() }
 
     const { context, page, seen } = await open(PHONES[1])
@@ -467,7 +474,7 @@ try {
       const before = await page.locator('.waypoints__coords').allTextContents()
       await page.reload()
       await routed(page)
-      assert.deepEqual(await page.locator('.waypoints__coords').allTextContents(), before)
+      assert.deepEqual(await page.locator('.waypoints__coords').allTextContents(), before, `after a reload, expected ${before}`)
 
       await page.evaluate((hash) => { location.hash = hash }, link(LIEPAJA))
       await button(page, 'Open my draft').waitFor()
@@ -476,8 +483,12 @@ try {
       await showPanel(page)
       assert.deepEqual(await names(page), ['Liepāja', 'Ventspils'])
       await button(page, 'Remove Ventspils').tap()
+      await eventually(async () => assert.deepEqual(await names(page), ['Liepāja']))
       await button(page, 'Open my draft').tap()
-      assert.deepEqual(await page.locator('.waypoints__coords').allTextContents(), before)
+      await eventually(async () => {
+        const stops = await page.locator('.waypoints__coords').allTextContents()
+        assert.deepEqual(stops, before, `draft opened: expected ${before}, got ${stops}`)
+      })
       assert.equal(new URL(page.url()).hash, '')
       assert.deepEqual(seen.errors, [])
     } finally { await context.close() }
@@ -501,7 +512,7 @@ try {
       await routed(page)
       await showPanel(page)
       await button(page, 'Save').tap()
-      assert.equal(await page.locator('.saved li').count(), 1)
+      await eventually(async () => assert.equal(await page.locator('.saved li').count(), 1))
       await button(page, 'Clear stored data').tap()
       await button(page, 'Delete everything').tap()
       await page.getByText('Stored data cleared.').waitFor()
