@@ -3,10 +3,12 @@ import type { RouteCriteria } from '../criteria/schema'
 import { parseCriteria } from '../criteria/validate'
 import type { Waypoint } from '../types'
 import { normaliseOptions, type RoundTripOptions } from '../generate/options'
+import { isDirection, isTargetDistance, type LoopRequest } from './plan'
 
 const KEY = 'motorcycle-planner:routes:v1'
 
-export interface SavedRoute {
+/** The loop request is missing from routes saved before it was kept. */
+export interface SavedRoute extends Partial<LoopRequest> {
   roundTripOptions?: RoundTripOptions
   id: string
   name: string
@@ -62,6 +64,8 @@ function parseSavedRoute(value: unknown): SavedRoute | undefined {
       ({ id, lon, lat, ...(typeof name === 'string' ? { name } : {}) })),
     criteria,
     ...(r.roundTripOptions ? { roundTripOptions: normaliseOptions(r.roundTripOptions) } : {}),
+    ...(isTargetDistance(r.targetDistanceM) ? { targetDistanceM: r.targetDistanceM } : {}),
+    ...(isDirection(r.direction) ? { direction: r.direction } : {}),
     ...(Number.isFinite(r.heading) ? { heading: r.heading } : {}),
     ...(Number.isFinite(r.distance) ? { distance: r.distance } : {}),
     ...(Number.isFinite(r.twistiness) ? { twistiness: r.twistiness } : {}),

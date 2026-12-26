@@ -12,7 +12,8 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 
 const PORT = 4173
-const BASE = `http://localhost:${PORT}/`
+// Must match the build. The preview redirects "/", which would hide a mismatch.
+const BASE = new URL(process.env.VITE_BASE || '/', `http://localhost:${PORT}/`).href
 
 /** Serve the built app ourselves so the script is a single command. */
 async function startPreview() {

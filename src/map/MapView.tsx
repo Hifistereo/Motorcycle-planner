@@ -5,6 +5,8 @@ import { usePlanner } from '../state/store'
 import { legIndexAt } from './legIndex'
 import type { Position } from '../types'
 import { intervalLines } from '../generate/backtracking'
+import { loadViewport, saveViewport } from '../state/preferences'
+import { MapActions } from '../ui/MapActions'
 
 const DEFAULT_STYLE = 'https://tiles.openfreemap.org/styles/liberty'
 const ROUTE_SOURCE = 'planned-route'
@@ -18,9 +20,13 @@ const onMarker = (e: MapMouseEvent) =>
 
 export function MapView() {
   const [mapLoaded, setMapLoaded] = useState(false)
+  const [unsupported, setUnsupported] = useState(false)
   const container = useRef<HTMLDivElement>(null)
   const map = useRef<maplibregl.Map>()
   const markers = useRef(new Map<string, maplibregl.Marker>())
+  const here = useRef<maplibregl.Marker>()
+  /** What the camera was last pointed at, until the rider moves it themselves. */
+  const framed = useRef<Position[]>()
   // The store is read through refs inside map handlers: MapLibre listeners are
   // registered once, so closing over React state would freeze them on mount.
   const store = useRef(usePlanner.getState())
@@ -31,19 +37,39 @@ export function MapView() {
     if (!container.current || map.current) return
 
     const styleUrl = (import.meta.env['VITE_MAP_STYLE'] as string | undefined) ?? DEFAULT_STYLE
-    const instance = new maplibregl.Map({
-      container: container.current,
-      style: styleUrl,
-      center: [10.0, 47.4],
-      zoom: 7,
-      attributionControl: { compact: true },
-    })
+    const view = loadViewport()
+    let instance: maplibregl.Map
+    try {
+      instance = new maplibregl.Map({
+        container: container.current,
+        style: styleUrl,
+        center: [view.lon, view.lat],
+        zoom: view.zoom,
+        attributionControl: { compact: true },
+      })
+    } catch {
+      // No WebGL. Uncaught, this would blank the whole app without a word.
+      setUnsupported(true)
+      return
+    }
     map.current = instance
-    const resizeObserver = new ResizeObserver(() => instance.resize())
+    // Opening or closing the panel changes how much map there is to show the
+    // route in, so it is framed again unless the rider has moved the map since.
+    const resizeObserver = new ResizeObserver(() => {
+      instance.resize()
+      if (framed.current) fitTo(instance, framed.current, 0)
+    })
     resizeObserver.observe(container.current)
     instance.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
-    instance.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), 'top-right')
     instance.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left')
+
+    instance.on('movestart', (e) => {
+      if ('originalEvent' in e && e.originalEvent) framed.current = undefined
+    })
+    instance.on('moveend', () => {
+      const { lng, lat } = instance.getCenter()
+      saveViewport({ lon: lng, lat, zoom: instance.getZoom() })
+    })
 
     instance.on('load', () => {
       instance.addSource(CANDIDATE_SOURCE, { type: 'geojson', data: emptyCollection() })
@@ -91,6 +117,11 @@ export function MapView() {
 
     instance.on('click', (e: MapMouseEvent) => {
       if (onMarker(e)) return
+      const { insertAt } = store.current
+      if (insertAt !== undefined) {
+        store.current.insertWaypoint(insertAt, e.lngLat.lng, e.lngLat.lat)
+        return
+      }
       // Clicks that land on the route start a drag instead of adding a point.
       const onLine = instance.getLayer('route-line')
         ? instance.queryRenderedFeatures(e.point, { layers: ['route-line'] }) : []
@@ -128,6 +159,7 @@ export function MapView() {
     return () => {
       resizeObserver.disconnect()
       markers.current.clear()
+      here.current = undefined
       instance.remove()
       map.current = undefined
     }
@@ -209,12 +241,37 @@ export function MapView() {
           }
         : emptyCollection(),
     )
-    if (route && map.current) fitTo(map.current, route.coordinates)
   }, [route, mapLoaded])
+
+  // --- camera --------------------------------------------------------------
+
+  const frame = (coords: Position[]) => {
+    if (!map.current || coords.length < 2) return
+    framed.current = coords
+    fitTo(map.current, coords, map.current.loaded() ? 600 : 0)
+  }
+
+  // A plan from a link, a file, a saved route, the draft or an accepted loop
+  // needs the map brought to it: its points at once, then the route once it
+  // arrives. Any other route change is the rider editing what they already see.
+  const fitRequest = usePlanner((s) => s.fitRequest)
+  const seenFitRequest = useRef(0)
+  const awaitingRoute = useRef(false)
+  useEffect(() => {
+    if (fitRequest !== seenFitRequest.current) {
+      seenFitRequest.current = fitRequest
+      awaitingRoute.current = !route
+      frame(route ? route.coordinates : waypoints.map((w) => [w.lon, w.lat]))
+    } else if (awaitingRoute.current && route) {
+      awaitingRoute.current = false
+      frame(route.coordinates)
+    }
+  }, [fitRequest, route, waypoints])
 
   // --- generated candidates ------------------------------------------------
 
   const candidates = usePlanner((s) => s.generation.candidates)
+  const hadCandidates = useRef(false)
   useEffect(() => {
     const instance = map.current
     const source = instance?.getSource(CANDIDATE_SOURCE) as maplibregl.GeoJSONSource | undefined
@@ -228,13 +285,44 @@ export function MapView() {
         geometry: { type: 'LineString', coordinates: c.route.coordinates },
       })),
     })
-    if (candidates.length && instance) fitTo(instance, candidates[0]!.route.coordinates)
+    // Results keep arriving during a search; only the first moves the map.
+    if (candidates.length && !hadCandidates.current) frame(candidates[0]!.route.coordinates)
+    hadCandidates.current = candidates.length > 0
   }, [candidates, mapLoaded])
 
-  return <div className="map" ref={container} />
+  const showLocation = (lon: number, lat: number) => {
+    const instance = map.current
+    if (!instance) return
+    if (!here.current) {
+      const dot = document.createElement('div')
+      dot.className = 'my-location'
+      here.current = new maplibregl.Marker({ element: dot }).setLngLat([lon, lat]).addTo(instance)
+    }
+    here.current.setLngLat([lon, lat])
+    framed.current = undefined
+    instance.easeTo({ center: [lon, lat], zoom: Math.max(instance.getZoom(), 12) })
+  }
+
+  if (unsupported) {
+    return (
+      <p className="map map--unsupported" role="alert">
+        This browser cannot draw the map because WebGL is off or missing. Try an up-to-date browser.
+      </p>
+    )
+  }
+  return (
+    <>
+      <div className="map" ref={container} />
+      <MapActions
+        canFitRoute={!!route}
+        onFitRoute={() => route && frame(route.coordinates)}
+        onLocated={showLocation}
+      />
+    </>
+  )
 }
 
-function fitTo(instance: maplibregl.Map, coords: Position[]) {
+function fitTo(instance: maplibregl.Map, coords: Position[], duration: number) {
   if (coords.length < 2) return
   const bounds = coords.reduce(
     (acc, c) => acc.extend([c[0], c[1]] as LngLatLike),
@@ -243,7 +331,15 @@ function fitTo(instance: maplibregl.Map, coords: Position[]) {
       [coords[0]![0], coords[0]![1]],
     ),
   )
-  instance.fitBounds(bounds, { padding: 60, duration: 600 })
+  // Room for the buttons over the map, and for pins, which stand up from their
+  // point. Scaled down on small maps, where full margins would leave no route.
+  const { clientWidth, clientHeight } = instance.getContainer()
+  const across = Math.min(1, clientWidth / 390)
+  const down = Math.min(1, clientHeight / 800)
+  instance.fitBounds(bounds, {
+    padding: { top: 85 + 20 * down, bottom: 20 + 100 * down, left: 40 * across, right: 65 * across },
+    duration,
+  })
 }
 
 const emptyCollection = () =>

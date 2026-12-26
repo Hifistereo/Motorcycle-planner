@@ -8,6 +8,9 @@ import { generateRoundTrip, type RoundTripCandidate } from '../generate/roundTri
 import type { Direction, RouteResult, Waypoint } from '../types'
 import { decodeState, encodeState } from './urlCodec'
 import { loadSavedRoutes, persistSavedRoutes, type SavedRoute } from './storage'
+import { clearDraft, loadDraft, saveDraft } from './draft'
+import { DEFAULT_TARGET_M, type LoopRequest, type Plan } from './plan'
+import { loadCriteria, saveCriteria } from './preferences'
 import { defaultWaypointName } from '../io/gpx'
 import { countedOutAndBack } from '../generate/backtracking'
 import { normaliseOptions, DEFAULT_ROUND_TRIP_OPTIONS, type RoundTripOptions } from '../generate/options'
@@ -40,7 +43,10 @@ export interface GenerationState {
   error?: string
 }
 
-interface PlannerState {
+/** What opening the page address led to. */
+export type LinkResult = 'none' | 'invalid' | 'restored'
+
+interface PlannerState extends LoopRequest {
   roundTripOptions: RoundTripOptions
   routeBacktracking: Backtracking | undefined
   setRoundTripOptions(patch: Partial<RoundTripOptions>): void
@@ -57,6 +63,30 @@ interface PlannerState {
   degradedProfileParams: boolean
   generation: GenerationState
   savedRoutes: SavedRoute[]
+  /**
+   * Bumped when a whole plan arrives from somewhere other than taps on the map,
+   * so the map knows to bring it into view. Ordinary edits leave the camera be.
+   */
+  fitRequest: number
+  /** Where the next tap on the map inserts a stop, set by "+" in the list. */
+  insertAt: number | undefined
+  /** The page address held a link that could not be read. */
+  linkInvalid: boolean
+  /** A shared plan is open while this device's own draft waits, untouched. */
+  draftKept: boolean
+  /** The browser would not store the draft. */
+  storageFailed: boolean
+
+  setLoopRequest(patch: Partial<LoopRequest>): void
+  startInsert(index: number): void
+  cancelInsert(): void
+  /** Open the link in the page address, or failing that the draft. */
+  openPage(): LinkResult
+  dismissInvalidLink(): void
+  openDraft(): void
+  discardDraft(): void
+  /** Back to a first visit, after stored data was cleared. */
+  reset(): void
 
   addWaypoint(lon: number, lat: number): void
   insertWaypoint(index: number, lon: number, lat: number): void
@@ -79,7 +109,6 @@ interface PlannerState {
   loadSaved(id: string): void
   deleteSaved(id: string): void
   shareUrl(): string
-  restoreFromUrl(): boolean
 }
 
 let debounceTimer: ReturnType<typeof setTimeout> | undefined
@@ -162,9 +191,43 @@ export const usePlanner = create<PlannerState>((set, get) => {
       name: w.name && !isDefaultName(w.name) ? w.name : defaultWaypointName(i, waypoints.length),
     }))
 
-  const commit = (waypoints: Waypoint[]) => {
-    set({ waypoints: renameSequentially(waypoints), routeHeading: undefined })
+  /** Editing the points makes a loop's heading meaningless, so only a stored loop passes one. */
+  const commit = (waypoints: Waypoint[], heading?: number) => {
+    set({ waypoints: renameSequentially(waypoints), routeHeading: heading, insertAt: undefined })
     scheduleRoute()
+    keepPlan()
+  }
+
+  const currentPlan = (): Plan => {
+    const { waypoints, criteria, roundTripOptions, targetDistanceM, direction, routeHeading: heading } = get()
+    return { waypoints, criteria, roundTripOptions, targetDistanceM, direction, ...(heading !== undefined ? { heading } : {}) }
+  }
+
+  /** Show a stored or shared plan and route it once. Not an edit, so nothing is stored. */
+  const showPlan = (plan: Plan) => {
+    set((s) => ({
+      waypoints: renameSequentially(plan.waypoints.map((w) => ({ ...w, id: makeId() }))),
+      criteria: plan.criteria,
+      presetId: matchPreset(plan.criteria),
+      roundTripOptions: plan.roundTripOptions,
+      targetDistanceM: plan.targetDistanceM,
+      direction: plan.direction,
+      routeHeading: plan.heading,
+      insertAt: undefined,
+      fitRequest: s.fitRequest + 1,
+    }))
+    scheduleRoute()
+  }
+
+  /**
+   * Store the rider's latest edit. While the page address holds a link it is
+   * kept up to date, so a reload shows the edited plan and not the original.
+   * A draft that is waiting behind a shared plan is never written over.
+   */
+  const keepPlan = () => {
+    const plan = currentPlan()
+    if (linkInAddress()) setAddress(plan.waypoints.length >= 2 ? `r=${encodePlan(plan)}` : '')
+    if (!get().draftKept) set({ storageFailed: !saveDraft(plan) })
   }
 
   return {
@@ -175,7 +238,21 @@ export const usePlanner = create<PlannerState>((set, get) => {
       set({ roundTripOptions: normaliseOptions({ ...get().roundTripOptions, ...patch }),
         generation: { running: false, done: 0, total: 0, candidates: [] } })
       resumeRoute()
+      keepPlan()
     },
+    targetDistanceM: DEFAULT_TARGET_M,
+    direction: 'any',
+    setLoopRequest(patch) {
+      set(patch)
+      keepPlan()
+    },
+    fitRequest: 0,
+    insertAt: undefined,
+    linkInvalid: false,
+    draftKept: false,
+    storageFailed: false,
+    startInsert(index) { set({ insertAt: index }) },
+    cancelInsert() { set({ insertAt: undefined }) },
     waypoints: [],
     criteria: DEFAULT_CRITERIA,
     presetId: 'curvy',
@@ -186,7 +263,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
     error: undefined,
     degradedProfileParams: false,
     generation: { running: false, done: 0, total: 0, candidates: [] },
-    savedRoutes: typeof localStorage !== 'undefined' ? loadSavedRoutes() : [],
+    savedRoutes: loadSavedRoutes(),
 
     addWaypoint(lon, lat) {
       commit([...get().waypoints, { id: makeId(), lon, lat }])
@@ -218,25 +295,31 @@ export const usePlanner = create<PlannerState>((set, get) => {
       if (debounceTimer) clearTimeout(debounceTimer)
       inFlight?.abort()
       generationAbort?.abort()
-      set({ waypoints: [], routeHeading: undefined, route: undefined, routeBacktracking: undefined, analysis: undefined, error: undefined, routing: false,
+      set({ waypoints: [], insertAt: undefined, routeHeading: undefined, route: undefined, routeBacktracking: undefined, analysis: undefined, error: undefined, routing: false,
         generation: { running: false, done: 0, total: 0, candidates: [] } })
+      keepPlan()
     },
 
     setWaypoints(waypoints) {
+      set((s) => ({ fitRequest: s.fitRequest + 1 }))
       commit(waypoints)
     },
 
     setCriteria(patch) {
       const criteria = { ...get().criteria, ...patch }
       set({ criteria, presetId: matchPreset(criteria) })
+      saveCriteria(criteria)
       scheduleRoute()
+      keepPlan()
     },
 
     applyPreset(id) {
       const preset = PRESETS.find((p) => p.id === id)
       if (!preset) return
       set({ criteria: preset.criteria, presetId: preset.id })
+      saveCriteria(preset.criteria)
       scheduleRoute()
+      keepPlan()
     },
 
     recalculate() {
@@ -315,7 +398,10 @@ export const usePlanner = create<PlannerState>((set, get) => {
         routeBacktracking: candidate.backtracking,
         analysis: candidate.analysis,
         generation: { running: false, done: 0, total: 0, candidates: [] },
+        insertAt: undefined,
+        fitRequest: get().fitRequest + 1,
       })
+      keepPlan()
     },
 
     dismissCandidates() {
@@ -334,6 +420,8 @@ export const usePlanner = create<PlannerState>((set, get) => {
         waypoints,
         criteria,
         roundTripOptions: get().roundTripOptions,
+        targetDistanceM: get().targetDistanceM,
+        direction: get().direction,
         ...(routeHeading !== undefined ? { heading: routeHeading } : {}),
         ...(route ? { distance: route.distance } : {}),
         ...(analysis ? { twistiness: analysis.curvature.twistiness } : {}),
@@ -346,10 +434,15 @@ export const usePlanner = create<PlannerState>((set, get) => {
     loadSaved(id) {
       const entry = get().savedRoutes.find((r) => r.id === id)
       if (!entry) return
-      set({ criteria: entry.criteria, presetId: matchPreset(entry.criteria), roundTripOptions: normaliseOptions(entry.roundTripOptions) })
-      commit(entry.waypoints.map((w) => ({ ...w, id: makeId() })))
-      // After commit, which clears it; routing only starts once the debounce ends.
-      set({ routeHeading: entry.heading })
+      set((s) => ({
+        criteria: entry.criteria,
+        presetId: matchPreset(entry.criteria),
+        roundTripOptions: normaliseOptions(entry.roundTripOptions),
+        targetDistanceM: entry.targetDistanceM ?? s.targetDistanceM,
+        direction: entry.direction ?? s.direction,
+        fitRequest: s.fitRequest + 1,
+      }))
+      commit(entry.waypoints.map((w) => ({ ...w, id: makeId() })), entry.heading)
     },
 
     deleteSaved(id) {
@@ -359,24 +452,90 @@ export const usePlanner = create<PlannerState>((set, get) => {
     },
 
     shareUrl() {
-      const { waypoints, criteria } = get()
       const url = new URL(window.location.href)
-      url.hash = `r=${encodeState(waypoints, criteria, get().roundTripOptions)}`
+      url.hash = `r=${encodePlan(currentPlan())}`
       return url.toString()
     },
 
-    restoreFromUrl() {
-      const hash = window.location.hash.replace(/^#/, '')
-      const encoded = new URLSearchParams(hash).get('r')
-      if (!encoded) return false
-      const restored = decodeState(encoded)
-      if (!restored || restored.waypoints.length < 2) return false
-      set({ criteria: restored.criteria, presetId: matchPreset(restored.criteria), roundTripOptions: normaliseOptions(restored.roundTripOptions) })
-      commit(restored.waypoints)
-      return true
+    openPage() {
+      const encoded = linkInAddress()
+      const link = encoded ? decodeState(encoded) : undefined
+      const draft = loadDraft()
+
+      if (link && link.waypoints.length >= 2) {
+        const plan = { targetDistanceM: DEFAULT_TARGET_M, direction: 'any' as const, ...link }
+        // The rider's own link, or a reload of one, is not somebody else's plan.
+        set({ linkInvalid: false, draftKept: !!draft && encodePlan(draft) !== encodePlan(plan) })
+        showPlan(plan)
+        return 'restored'
+      }
+
+      if (encoded) {
+        // Dropped from the address, or the next edit would look like its plan.
+        setAddress('')
+        set({ linkInvalid: true })
+        // A bad link pasted into a tab that is already in use costs nothing.
+        if (get().waypoints.length > 0) return 'invalid'
+      }
+      if (draft) {
+        // Forward can lead here from a shared plan, and edits are the draft's again.
+        set({ draftKept: false })
+        showPlan(draft)
+      } else {
+        const criteria = loadCriteria()
+        if (criteria) set({ criteria, presetId: matchPreset(criteria) })
+      }
+      return encoded ? 'invalid' : 'none'
+    },
+
+    dismissInvalidLink() { set({ linkInvalid: false }) },
+
+    openDraft() {
+      const draft = loadDraft()
+      set({ draftKept: false })
+      if (!draft) return
+      // A new history entry, so Back returns to the shared plan.
+      setAddress('', 'push')
+      showPlan(draft)
+    },
+
+    discardDraft() {
+      clearDraft()
+      set({ draftKept: false })
+    },
+
+    reset() {
+      if (debounceTimer) clearTimeout(debounceTimer)
+      inFlight?.abort()
+      generationAbort?.abort()
+      setAddress('')
+      set({ waypoints: [], routeHeading: undefined, route: undefined, routeBacktracking: undefined, analysis: undefined,
+        error: undefined, routing: false, generation: { running: false, done: 0, total: 0, candidates: [] },
+        criteria: DEFAULT_CRITERIA, presetId: matchPreset(DEFAULT_CRITERIA), roundTripOptions: DEFAULT_ROUND_TRIP_OPTIONS,
+        targetDistanceM: DEFAULT_TARGET_M, direction: 'any', savedRoutes: [], insertAt: undefined,
+        linkInvalid: false, draftKept: false, storageFailed: false })
     },
   }
 })
+
+const encodePlan = ({ waypoints, criteria, roundTripOptions, ...extras }: Plan): string =>
+  encodeState(waypoints, criteria, roundTripOptions, extras)
+
+/** The plan in the page address, if any. Tests run the store without a page. */
+function linkInAddress(): string | undefined {
+  if (typeof window === 'undefined') return undefined
+  return new URLSearchParams(window.location.hash.replace(/^#/, '')).get('r') || undefined
+}
+
+function setAddress(hash: string, mode: 'replace' | 'push' = 'replace'): void {
+  if (typeof window === 'undefined') return
+  const url = new URL(window.location.href)
+  url.hash = hash
+  // An empty hash would leave a bare "#" behind.
+  const next = hash ? url.toString() : url.toString().replace(/#$/, '')
+  if (mode === 'push') history.pushState(null, '', next)
+  else history.replaceState(null, '', next)
+}
 
 function matchPreset(criteria: RouteCriteria): string | undefined {
   return PRESETS.find((p) => JSON.stringify(p.criteria) === JSON.stringify(criteria))?.id

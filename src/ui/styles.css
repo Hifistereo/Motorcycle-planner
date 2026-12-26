@@ -15,6 +15,8 @@
 * { box-sizing: border-box; }
 
 html, body, #root { height: 100%; margin: 0; }
+/* The app fills the screen and scrolls inside its panel, never as a page. */
+body { overflow: hidden; overscroll-behavior: none; }
 
 body {
   background: var(--bg);
@@ -25,9 +27,13 @@ body {
 .app {
   display: grid;
   grid-template-columns: var(--sidebar-width) 1fr;
-  height: 100%;
+  /* dvh follows the browser's address bar; vh is the fallback for browsers
+     that predate it, where the bottom edge can sit behind that bar. */
+  height: 100vh;
+  height: 100dvh;
 }
-.app--collapsed { grid-template-columns: 0 1fr; }
+/* One column: the hidden panel leaves the grid, so the map is its only item. */
+.app--collapsed { grid-template-columns: minmax(0, 1fr); }
 .app--collapsed .sidebar { display: none; }
 
 /* --- sidebar --- */
@@ -50,7 +56,7 @@ body {
 }
 .sidebar__header h1 { font-size: 15px; margin: 0; letter-spacing: 0.02em; }
 
-.sidebar__body { overflow-y: auto; flex: 1; min-height: 0; }
+.sidebar__body { overflow-y: auto; overscroll-behavior: contain; flex: 1; min-height: 0; }
 
 .sidebar__footer {
   padding: 10px 16px;
@@ -132,7 +138,7 @@ body {
 
 input[type='range'] { width: 100%; accent-color: var(--accent); margin: 0; }
 
-input[type='text'], select {
+input[type='text'], input[type='number'], select {
   background: var(--panel-2);
   color: var(--text);
   border: 1px solid var(--line);
@@ -185,6 +191,9 @@ button.link {
 
 .row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .row input[type='text'] { flex: 1 1 140px; }
+.row--share .primary { flex: 1 1 100%; }
+.row--share button { flex: 1 1 auto; }
+.row--save { margin-top: 14px; }
 
 /* --- stats --- */
 
@@ -204,10 +213,13 @@ button.link {
 .detail dt { color: var(--muted); }
 .detail dd { margin: 0; text-align: right; }
 
-.elevation { width: 100%; height: 64px; margin-top: 10px; display: block; }
+.elevation { position: relative; height: 64px; margin: 10px 0 0; }
+.elevation svg { width: 100%; height: 100%; display: block; }
 .elevation__area { fill: rgba(255, 107, 53, 0.18); }
 .elevation__line { fill: none; stroke: var(--accent); stroke-width: 0.6; vector-effect: non-scaling-stroke; }
-.elevation__label { fill: var(--muted); font-size: 3px; }
+.elevation__label { position: absolute; left: 2px; color: var(--muted); font-size: 11px; line-height: 1; pointer-events: none; }
+.elevation__label--max { top: 0; }
+.elevation__label--min { bottom: 0; }
 
 .mix { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
 .mix__row { display: grid; grid-template-columns: 78px 1fr 38px; gap: 8px; align-items: center; font-size: 11px; }
@@ -230,6 +242,7 @@ button.link {
 .waypoints__coords { grid-column: 1; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .waypoints__actions { grid-column: 2; grid-row: 1 / span 2; display: flex; align-items: center; gap: 2px; }
 .waypoints__actions button { padding: 2px 6px; font-size: 12px; }
+.waypoints .waypoints__insert { grid-column: 1 / -1; justify-self: start; }
 
 .candidates { list-style: none; margin: 12px 0 8px; padding: 0; }
 .candidates li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
@@ -267,17 +280,123 @@ button.link {
 
 .content { position: relative; min-width: 0; }
 .map { position: absolute; inset: 0; }
+.map--unsupported { margin: 0; padding: 72px 24px; }
+/* Lets taps through, so the rider can start a plan where they stand. */
+.my-location {
+  width: 18px;
+  height: 18px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: #3a86ff;
+  box-shadow: 0 0 0 2px rgba(58, 134, 255, 0.4);
+  pointer-events: none;
+}
 .maplibregl-ctrl-attrib { font-size: 10px; }
 
-/* --- mobile: the sidebar becomes a bottom sheet --- */
+/* --- over the map --- */
+
+.map-status, .map-actions, .map-notice {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.map-status > *, .map-actions > *, .map-notice {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.map-status {
+  left: calc(12px + env(safe-area-inset-left));
+  right: calc(12px + env(safe-area-inset-right));
+  /* Clear of the scale bar and the attribution. */
+  bottom: calc(44px + env(safe-area-inset-bottom));
+}
+.map-status__open { font-weight: 600; }
+.map-status__text { padding: 10px 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.map-status__text:empty { display: none; }
+.map-status__error {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  color: #ff8080;
+}
+.map-actions {
+  top: calc(12px + env(safe-area-inset-top));
+  /* Clear of the panel toggle on the left. */
+  left: calc(64px + env(safe-area-inset-left));
+  /* Clear of the zoom buttons on the right. */
+  right: calc(60px + env(safe-area-inset-right));
+}
+.map-actions__message { flex: 1 1 100%; margin: 0; padding: 8px 12px; font-size: 12px; }
+.map-notice {
+  top: calc(64px + env(safe-area-inset-top));
+  left: calc(12px + env(safe-area-inset-left));
+  right: calc(60px + env(safe-area-inset-right));
+  max-width: 420px;
+  padding: 10px 12px;
+}
+.map-notice p { margin: 0; flex: 1 1 200px; }
+.map-notice__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* A link the browser would neither share nor copy, left for the rider to select. */
+.manual-link { width: 100%; user-select: all; -webkit-user-select: all; }
+
+/* --- screen edges: notches and home indicators --- */
+
+.sidebar { padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); }
+.sidebar__footer { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+.sidebar__toggle {
+  top: calc(12px + env(safe-area-inset-top));
+  left: calc(12px + env(safe-area-inset-left));
+}
+.maplibregl-ctrl-top-right { top: env(safe-area-inset-top); right: env(safe-area-inset-right); }
+.maplibregl-ctrl-bottom-right { bottom: env(safe-area-inset-bottom); right: env(safe-area-inset-right); }
+.maplibregl-ctrl-bottom-left { bottom: env(safe-area-inset-bottom); left: env(safe-area-inset-left); }
+
+/* --- fingers --- */
+
+@media (max-width: 720px), (pointer: coarse) {
+  button, .chip, select, input[type='text'], input[type='number'] { min-height: 44px; }
+  .chip { padding: 4px 14px; }
+  .sidebar__toggle { width: 44px; height: 44px; }
+  button.link, .disclosure { padding: 0 6px; }
+  .sidebar__header { align-items: center; padding: 6px 16px; }
+  .waypoints__actions button, .saved li > button:last-child { min-width: 44px; }
+  .check, .field > span:has(input) { min-height: 44px; display: flex; align-items: center; gap: 8px; }
+  .checks { gap: 0; }
+  input[type='checkbox'] { width: 22px; height: 22px; }
+  input[type='range'] { height: 44px; }
+  .maplibregl-ctrl-group button { width: 44px; height: 44px; }
+  /* iOS zooms the page when a focused field's text is under 16px. */
+  select, input[type='text'], input[type='number'] { font-size: 16px; }
+}
+
+/* --- phones upright: the sidebar becomes a bottom sheet --- */
 
 @media (max-width: 720px) {
   .app, .app--collapsed {
-    grid-template-columns: 1fr;
-    grid-template-rows: 45vh 55vh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 45fr) minmax(0, 55fr);
   }
-  .app--collapsed { grid-template-rows: 100vh 0; }
+  .app--collapsed { grid-template-rows: minmax(0, 1fr); }
   .content { grid-row: 1; }
-  .sidebar { grid-row: 2; border-right: none; border-top: 1px solid var(--line); }
-  .sidebar__toggle { top: auto; bottom: 12px; }
+  .sidebar { grid-row: 2; padding-top: 0; border-right: none; border-top: 1px solid var(--line); }
+}
+
+/* --- phones sideways: too short to stack, so side by side again --- */
+
+@media (max-width: 960px) and (max-height: 500px) and (orientation: landscape) {
+  .app {
+    grid-template-columns: minmax(260px, 42%) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .app--collapsed { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .sidebar { grid-row: 1; border-top: none; border-right: 1px solid var(--line); }
+  .sidebar__footer { padding-top: 4px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); }
 }

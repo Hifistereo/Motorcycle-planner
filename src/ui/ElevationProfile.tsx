@@ -11,13 +11,16 @@ export function ElevationProfile({ coords }: { coords: Position[] }) {
   if (!path) return null
 
   return (
-    <svg className="elevation" viewBox="0 0 100 30" preserveAspectRatio="none" role="img"
+    <figure className="elevation" role="img"
          aria-label={`Elevation profile, ${path.min} to ${path.max} metres`}>
-      <path d={path.area} className="elevation__area" />
-      <path d={path.line} className="elevation__line" />
-      <text x="1" y="5" className="elevation__label">{path.max} m</text>
-      <text x="1" y="28" className="elevation__label">{path.min} m</text>
-    </svg>
+      <svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
+        <path d={path.area} className="elevation__area" />
+        <path d={path.line} className="elevation__line" />
+      </svg>
+      {/* Outside the stretched drawing, which would distort the type. */}
+      <span className="elevation__label elevation__label--max">{path.max} m</span>
+      <span className="elevation__label elevation__label--min">{path.min} m</span>
+    </figure>
   )
 }
 

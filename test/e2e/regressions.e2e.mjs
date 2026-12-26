@@ -10,7 +10,8 @@ import { readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const PORT = 4174
-const BASE = `http://localhost:${PORT}/`
+// Must match the build. The preview redirects "/", which would hide a mismatch.
+const BASE = new URL(process.env.VITE_BASE || '/', `http://localhost:${PORT}/`).href
 const STYLE = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#12333f' } }] }
 
 const MESSAGES_HEADER = ['Longitude','Latitude','Elevation','Distance','CostPerKm','ElevCost','TurnCost','NodeCost','InitialCost','WayTags','NodeTags','Time','Energy']

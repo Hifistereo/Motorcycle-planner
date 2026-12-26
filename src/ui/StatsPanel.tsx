@@ -20,7 +20,7 @@ export function StatsPanel() {
       <section className="panel">
         <h2>Route</h2>
         <p className="hint">
-          {routing ? 'Routing…' : 'Click the map to drop a start and a finish.'}
+          {routing ? 'Routing…' : 'Tap the map to drop a start and a finish.'}
         </p>
       </section>
     )

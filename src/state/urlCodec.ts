@@ -4,6 +4,7 @@ import { parseCriteria } from '../criteria/validate'
 import { isValidLonLat } from '../analysis/geo'
 import type { Waypoint } from '../types'
 import { normaliseOptions, type RoundTripOptions } from '../generate/options'
+import { DIRECTIONS, isHeading, isTargetDistance, type LoopRequest } from './plan'
 
 /**
  * Shared links carry the plan, not the computed route: coordinates are rounded
@@ -18,13 +19,27 @@ interface Payload {
   n?: (string | 0)[]
   c: [number, number, number, number, number, number]
   t?: number
+  /** Round trip request: target in metres, then the index into DIRECTIONS. */
+  l?: [number, number]
+  /** Departure heading in whole degrees, which is all BRouter is sent. */
+  h?: number
+}
+
+/** The parts of a plan that older links do not carry. */
+export interface LinkExtras extends Partial<LoopRequest> {
+  heading?: number
 }
 
 const SCALE = 1e5
 /** Far beyond any plan the server would route; a longer list is a broken link. */
 const MAX_WAYPOINTS = 200
 
-export function encodeState(waypoints: Waypoint[], criteria: RouteCriteria, options?: RoundTripOptions): string {
+export function encodeState(
+  waypoints: Waypoint[],
+  criteria: RouteCriteria,
+  options?: RoundTripOptions,
+  { targetDistanceM, direction, heading }: LinkExtras = {},
+): string {
   const w: number[] = []
   let prevLon = 0
   let prevLat = 0
@@ -51,13 +66,17 @@ export function encodeState(waypoints: Waypoint[], criteria: RouteCriteria, opti
   }
   const names = waypoints.map((p) => p.name ?? 0)
   if (names.some((n) => n !== 0)) payload.n = names
+  if (targetDistanceM !== undefined && direction !== undefined) {
+    payload.l = [Math.round(targetDistanceM), DIRECTIONS.indexOf(direction)]
+  }
+  if (heading !== undefined) payload.h = Math.round(heading)
 
   return compressToEncodedURIComponent(JSON.stringify(payload))
 }
 
 export function decodeState(
   encoded: string,
-): { waypoints: Waypoint[]; criteria: RouteCriteria; roundTripOptions: RoundTripOptions } | undefined {
+): ({ waypoints: Waypoint[]; criteria: RouteCriteria; roundTripOptions: RoundTripOptions } & LinkExtras) | undefined {
   try {
     const json = decompressFromEncodedURIComponent(encoded)
     if (!json) return undefined
@@ -89,7 +108,19 @@ export function decodeState(
       maxTrackGrade: maxTrackGrade || undefined, ...unpackAvoid(avoid ?? 0) })
     if (!criteria) return undefined
 
-    return { waypoints, criteria, roundTripOptions: normaliseOptions(payload.g) }
+    const extras: LinkExtras = {}
+    if (payload.l !== undefined) {
+      const [targetDistanceM, direction] = payload.l
+      if (!isTargetDistance(targetDistanceM) || !DIRECTIONS[direction]) return undefined
+      extras.targetDistanceM = targetDistanceM
+      extras.direction = DIRECTIONS[direction]
+    }
+    if (payload.h !== undefined) {
+      if (!isHeading(payload.h)) return undefined
+      extras.heading = payload.h
+    }
+
+    return { waypoints, criteria, roundTripOptions: normaliseOptions(payload.g), ...extras }
   } catch {
     return undefined
   }

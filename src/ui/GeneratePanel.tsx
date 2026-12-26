@@ -1,15 +1,14 @@
-import { useState } from 'react'
 import { usePlanner } from '../state/store'
+import { DIRECTIONS } from '../state/plan'
 import type { Direction } from '../types'
 import { DIFFICULTY_LABELS } from '../criteria/schema'
 import { describeSurface, unpavedRatio } from '../analysis/waytags'
 import { km } from './format'
 
-const DIRECTIONS: Direction[] = ['any', 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
-
 export function GeneratePanel() {
-  const [targetKm, setTargetKm] = useState(200)
-  const [direction, setDirection] = useState<Direction>('any')
+  const targetKm = usePlanner((s) => s.targetDistanceM) / 1000
+  const direction = usePlanner((s) => s.direction)
+  const setLoopRequest = usePlanner((s) => s.setLoopRequest)
   const generation = usePlanner((s) => s.generation)
   const generate = usePlanner((s) => s.generate)
   const accept = usePlanner((s) => s.acceptCandidate)
@@ -34,14 +33,14 @@ export function GeneratePanel() {
           max={600}
           step={10}
           value={targetKm}
-          onChange={(e) => { const value = Number(e.target.value); dismiss(); setTargetKm(value)
+          onChange={(e) => { const value = Number(e.target.value); dismiss(); setLoopRequest({ targetDistanceM: value * 1000 })
             if (options.maxOutAndBackM > value * 1000) setOptions({ maxOutAndBackM: value * 1000 }) }}
         />
       </label>
 
       <label className="field">
         <span className="field__label">Head out</span>
-        <select value={direction} onChange={(e) => { dismiss(); setDirection(e.target.value as Direction) }}>
+        <select value={direction} onChange={(e) => { dismiss(); setLoopRequest({ direction: e.target.value as Direction }) }}>
           {DIRECTIONS.map((d) => (
             <option key={d} value={d}>
               {d === 'any' ? 'Any direction' : d}
@@ -69,7 +68,7 @@ export function GeneratePanel() {
         {generation.running ? 'Generating…' : 'Generate round trip'}
       </button>
 
-      {!hasStart && <p className="hint">Click the map to set where the loop starts.</p>}
+      {!hasStart && <p className="hint">Tap the map to set where the loop starts.</p>}
 
       {generation.running && (
         <button type="button" className="link" onClick={dismiss}>Cancel generation</button>

@@ -7,6 +7,35 @@ then either plan between waypoints or have a round trip generated for you.
 Built on [BRouter](https://brouter.de) and [OpenStreetMap](https://www.openstreetmap.org).
 No API keys, no account, no backend — it is a static site.
 
+**Use it at <https://hifistereo.github.io/Motorcycle-planner/>**, on a phone or a
+computer. There is nothing to install.
+
+## Sharing a route
+
+- **Share route** or **Copy link** sends the plan: the stops and their names, the
+  route style, the round trip settings and the direction a round trip sets off in.
+  The route is calculated again when the link is opened, so it can differ if the
+  map data or the routing server has changed. Anyone with the link can see the
+  stops, including the start.
+- **Share GPX** or **Export GPX** gives the exact track, for a navigation app or a
+  GPS. Some browsers cannot share GPX files; there the file is downloaded.
+
+Both need a finished route. They are off while a route is being calculated, after a
+failure, and while suggested round trips are waiting for a choice.
+
+Opening a link never replaces your own unfinished plan. That stays on your device
+until you open or discard it.
+
+## What is stored, and where
+
+Saved routes, the unfinished plan, the route style and the last map position are kept
+in this browser only. **Clear stored data**, at the bottom of the panel, deletes them.
+If the browser blocks storage the planner still works, but a reload loses the plan.
+
+To calculate a route, its stops are sent to the public BRouter server; the map comes
+from OpenFreeMap. Your location is only read when you tap **My location**, and only
+moves the map.
+
 ## How it works
 
 OpenStreetMap has no "curviness" tag, and BRouter scores individual ways rather
@@ -102,11 +131,13 @@ npm run dev
 | `npm run test` | Unit tests |
 | `npm run typecheck` | Types only |
 | `npm run e2e` | Browser run against a stubbed BRouter and map style |
+| `node test/e2e/mobile.e2e.mjs` | The same for phones: layout, touch, sharing, drafts. `E2E_BROWSER=webkit` for Safari's engine |
 
 Run `npm run build` before `npm run e2e`. The latter serves the built app and drives a real browser with the
 network stubbed: clicking the map, the profile upload, criteria reaching the
 request as `profile:` overrides, route parsing and analysis, round-trip
-generation, cancellation, saving, mobile layout and GPX export. On Windows it uses
+generation, cancellation, saving, mobile layout and GPX export. For a build made with
+`VITE_BASE`, set the same value when running the browser tests. On Windows it uses
 installed Microsoft Edge; elsewhere run `npx playwright install chromium` once.
 Set `PLAYWRIGHT_EXECUTABLE_PATH` to use a specific browser executable.
 
@@ -129,6 +160,23 @@ Configuration (`.env.local`):
 | --- | --- | --- |
 | `VITE_BROUTER_URL` | `https://brouter.de/brouter` | Routing endpoint |
 | `VITE_MAP_STYLE` | OpenFreeMap Liberty | MapLibre style URL |
+| `VITE_BASE` | `/` | Path the site is served from |
+
+All `VITE_*` values end up in the public site, so never put a secret in one.
+
+## Publishing
+
+`.github/workflows/pages.yml` publishes `main` to GitHub Pages. It typechecks, runs
+the unit and browser tests on the build made for the site's address, and then
+publishes those same files. If anything fails, the previous version stays online.
+Branches and pull requests are tested but can never publish.
+
+- **First time only:** Settings → Pages → Build and deployment → Source →
+  **GitHub Actions**.
+- **Publish:** merge to `main`.
+- **Run it again:** Actions → Deploy to GitHub Pages → **Run workflow** on `main`.
+- **Roll back:** press **Revert** on the pull request that broke it and merge the
+  revert. The previous version is then tested and published again.
 
 ### Self-hosting BRouter
 
@@ -165,6 +213,8 @@ refreshed.
   may need splitting.
 - **No accounts or sync.** Saved routes live in `localStorage` in one browser and
   are lost when site data is cleared; sharing goes through the URL instead.
+- **Phones are tested in emulation**, with Chromium and with WebKit, Safari's engine.
+  Dragging and pinching the map in WebKit cannot be automated and needs a real iPhone.
 - **No POI search yet** — no fuel, food, viewpoints or place search. Planned,
   deliberately out of scope for now.
 
