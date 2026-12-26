@@ -1,5 +1,6 @@
 import type { ProviderCapabilities, RouteRequest, RoutingProvider } from '../provider'
 import { RoutingError } from '../provider'
+import { requestSignal, type RequestSignal } from '../abort'
 import type { RouteResult } from '../../types'
 import { criteriaKey } from '../../criteria/schema'
 import { profileParams } from './params'
@@ -11,6 +12,7 @@ const DEFAULT_BASE_URL = 'https://brouter.de/brouter'
 /** Politeness gap between requests to a shared public server. */
 const MIN_REQUEST_GAP_MS = 250
 const MAX_RETRIES = 3
+const REQUEST_TIMEOUT_MS = 30_000
 /** Enough for a planning session; geometry for hundreds of routes is not. */
 const MAX_CACHED_ROUTES = 40
 /** A profile uploaded this recently is not the reason a request failed. */
@@ -191,14 +193,17 @@ export class BRouterClient implements RoutingProvider {
   private async uploadProfile(text: string): Promise<string> {
     let res: Response
     try {
-      res = await this.enqueue(() =>
-        this.doFetch(`${this.baseUrl}/profile`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-          body: text,
-          signal: AbortSignal.timeout(30_000),
-        }),
-      )
+      res = await this.enqueue(async () => {
+        const request = requestSignal(undefined, REQUEST_TIMEOUT_MS)
+        try {
+          return await this.doFetch(`${this.baseUrl}/profile`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+            body: text,
+            signal: request.signal,
+          })
+        } finally { request.dispose() }
+      })
     } catch {
       // 'profile' ends a loop search at once: nothing can be routed without it.
       throw new RoutingError('Could not reach the routing server. Check your connection and try again.', 'profile')
@@ -236,6 +241,7 @@ export class BRouterClient implements RoutingProvider {
     let lastError: unknown
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
       if (signal?.aborted) throw new RoutingError('Request cancelled', 'aborted')
+      let request: RequestSignal | undefined
       try {
         const res = await this.enqueue(() => {
           if (signal?.aborted) throw new RoutingError('Request cancelled', 'aborted')
@@ -243,8 +249,8 @@ export class BRouterClient implements RoutingProvider {
             if (budget.remaining <= 0) throw new RoutingError('Route request budget exhausted', 'budget')
             budget.remaining--; budget.used++
           }
-          const timeout = AbortSignal.timeout(30_000)
-          return this.doFetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+          request = requestSignal(signal, REQUEST_TIMEOUT_MS)
+          return this.doFetch(url, { signal: request.signal })
         })
         // BRouter answers a request for a profile it no longer has with a bare
         // HTTP 500, which is why retrying the same id could never succeed.
@@ -278,15 +284,17 @@ export class BRouterClient implements RoutingProvider {
         // HTTP 429/5xx retry above. A deterministic HTTP 400 or profile error
         // must not spend three requests repeating the same failed candidate.
         if (err instanceof RoutingError || err instanceof ProfileLostError) throw err
-        if (signal?.aborted || (isAbort(err) && err instanceof Error && err.name === 'AbortError')) {
-          throw new RoutingError('Request cancelled', 'aborted')
-        }
-        if (err instanceof Error && err.name === 'TimeoutError') {
+        // The time limit is asked for by flag: older browsers report it as a
+        // plain AbortError, which would pass for the rider cancelling.
+        if (!signal?.aborted && (request?.timedOut() || (err instanceof Error && err.name === 'TimeoutError'))) {
           throw new RoutingError('The routing server timed out. Try again or choose a shorter route.', 'server')
         }
+        if (signal?.aborted || isAbort(err)) throw new RoutingError('Request cancelled', 'aborted')
         lastError = err
         if (attempt + 1 === MAX_RETRIES || budget?.remaining === 0) break
         await delay(2 ** attempt * 500)
+      } finally {
+        request?.dispose()
       }
     }
     throw lastError instanceof RoutingError
@@ -321,7 +329,7 @@ function timeOf(json: unknown): string {
 }
 
 function isAbort(err: unknown): boolean {
-  return err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')
+  return err instanceof Error && err.name === 'AbortError'
 }
 
 function serverMessage(text: string, status: number): string {

@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_CRITERIA } from '../src/criteria/presets'
 import { requestSignal } from '../src/routing/abort'
+import { BRouterClient } from '../src/routing/brouter/client'
 
 const natives = { any: AbortSignal.any, timeout: AbortSignal.timeout }
 beforeEach(() => {
@@ -53,4 +55,39 @@ it('ignores a late cancellation once disposed', () => {
   request.dispose()
   parent.abort()
   expect(request.signal.aborted).toBe(false)
+})
+
+describe('BRouterClient on a browser without AbortSignal.any or timeout', () => {
+  const waypoints = [{ lon: 24.1, lat: 56.9 }, { lon: 24.3, lat: 56.8 }]
+  const body = { features: [{ geometry: { coordinates: [[24.1, 56.9], [24.3, 56.8]] }, properties: {} }] }
+  /** Uploads work; routing hangs until aborted, then fails as old browsers do. */
+  const hanging = (_: unknown, init?: RequestInit) => init?.method === 'POST'
+    ? Promise.resolve(new Response(JSON.stringify({ profileid: 'custom_1' })))
+    : new Promise<Response>((_resolve, reject) => init!.signal!.addEventListener('abort', () =>
+        reject(new DOMException('Aborted', 'AbortError'))))
+
+  it('can still route', async () => {
+    const fetchImpl = async (_: unknown, init?: RequestInit) =>
+      new Response(JSON.stringify(init?.method === 'POST' ? { profileid: 'custom_1' } : body))
+    const client = new BRouterClient({ fetchImpl: fetchImpl as typeof fetch, minRequestGapMs: 0 })
+    const route = client.route({ waypoints, criteria: DEFAULT_CRITERIA, signal: new AbortController().signal })
+    await vi.advanceTimersByTimeAsync(10)
+    expect((await route).coordinates).toHaveLength(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('tells a timeout from a cancellation', async () => {
+    const client = new BRouterClient({ fetchImpl: hanging as typeof fetch, minRequestGapMs: 0 })
+    const slow = client.route({ waypoints, criteria: DEFAULT_CRITERIA, signal: new AbortController().signal })
+    const slowResult = expect(slow).rejects.toMatchObject({ kind: 'server', message: expect.stringContaining('timed out') as string })
+    await vi.advanceTimersByTimeAsync(30_100)
+    await slowResult
+
+    const controller = new AbortController()
+    const cancelled = client.route({ waypoints, criteria: DEFAULT_CRITERIA, signal: controller.signal })
+    const cancelledResult = expect(cancelled).rejects.toMatchObject({ kind: 'aborted' })
+    await vi.advanceTimersByTimeAsync(10)
+    controller.abort()
+    await cancelledResult
+  })
 })
