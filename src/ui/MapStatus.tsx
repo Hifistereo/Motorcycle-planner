@@ -13,7 +13,7 @@ export function MapStatus({ distanceM, routing, error, onOpenPanel, onRetry }: M
   return (
     <div className="map-status">
       <button type="button" className="map-status__open" onClick={onOpenPanel}>
-        Open planner
+        Show panel
       </button>
       <span className="map-status__text" role="status">
         {routing ? 'Calculating route…' : !error && distanceM !== undefined ? km(distanceM) : ''}

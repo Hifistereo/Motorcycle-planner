@@ -4,7 +4,7 @@ import { locate } from '../map/location'
 interface MapActionsProps {
   canFitRoute: boolean
   onFitRoute: () => void
-  onLocated: (lon: number, lat: number, accuracyM: number) => void
+  onLocated: (lon: number, lat: number) => void
 }
 
 export function MapActions({ canFitRoute, onFitRoute, onLocated }: MapActionsProps) {
@@ -16,7 +16,7 @@ export function MapActions({ canFitRoute, onFitRoute, onLocated }: MapActionsPro
     setMessage(undefined)
     const result = await locate()
     setLocating(false)
-    if (result.ok) onLocated(result.lon, result.lat, result.accuracyM)
+    if (result.ok) onLocated(result.lon, result.lat)
     else setMessage(result.message)
   }
 

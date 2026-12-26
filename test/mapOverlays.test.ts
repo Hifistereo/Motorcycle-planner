@@ -37,7 +37,7 @@ it('asks for the location only when tapped', async () => {
   expect(getCurrentPosition).not.toHaveBeenCalled()
 
   await tap('My location')
-  expect(onLocated).toHaveBeenCalledWith(24.1, 56.9, 12)
+  expect(onLocated).toHaveBeenCalledWith(24.1, 56.9)
   expect(button('Fit route').disabled).toBe(true)
 })
 

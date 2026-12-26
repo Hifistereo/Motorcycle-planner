@@ -1,5 +1,5 @@
 export type LocationResult =
-  | { ok: true; lon: number; lat: number; accuracyM: number }
+  | { ok: true; lon: number; lat: number }
   | { ok: false; message: string }
 
 /**
@@ -13,8 +13,7 @@ export function locate(): Promise<LocationResult> {
   }
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
-      ({ coords }) =>
-        resolve({ ok: true, lon: coords.longitude, lat: coords.latitude, accuracyM: coords.accuracy }),
+      ({ coords }) => resolve({ ok: true, lon: coords.longitude, lat: coords.latitude }),
       (err) => resolve({ ok: false, message: MESSAGES[err.code] ?? UNAVAILABLE }),
       { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 },
     )

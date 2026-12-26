@@ -2,10 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PRESETS } from '../src/criteria/presets'
 import { clearDeviceData, readStored, writeStored } from '../src/state/deviceStorage'
-import { clearDraft, loadDraft, saveDraft, type DraftPlan } from '../src/state/draft'
+import { clearDraft, loadDraft, saveDraft } from '../src/state/draft'
+import type { Plan } from '../src/state/plan'
 import { DEFAULT_VIEWPORT, loadCriteria, loadViewport, saveCriteria, saveViewport } from '../src/state/preferences'
 
-const plan: DraftPlan = {
+const plan: Plan = {
   waypoints: [
     { id: 'a', lon: 24.1052, lat: 56.9496, name: 'Rīga' },
     { id: 'b', lon: 24.349, lat: 56.82, name: 'Ķegums' },
