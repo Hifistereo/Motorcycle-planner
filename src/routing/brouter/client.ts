@@ -11,6 +11,13 @@ const DEFAULT_BASE_URL = 'https://brouter.de/brouter'
 /** Politeness gap between requests to a shared public server. */
 const MIN_REQUEST_GAP_MS = 250
 const MAX_RETRIES = 3
+/** Enough for a planning session; geometry for hundreds of routes is not. */
+const MAX_CACHED_ROUTES = 40
+/** A profile uploaded this recently is not the reason a request failed. */
+const PROFILE_TRUST_MS = 60_000
+
+/** The server may have dropped our uploaded profile; a fresh upload will tell. */
+class ProfileLostError extends Error {}
 
 export interface BRouterClientOptions {
   baseUrl?: string
@@ -41,13 +48,17 @@ export class BRouterClient implements RoutingProvider {
   private readonly minRequestGapMs: number
   private queue: Promise<unknown> = Promise.resolve()
   private lastRequestAt = 0
+  /** 0 while the profile id only came from storage, whose age is unknown. */
+  private profileUploadedAt = 0
+  /** Set once the stored id proved useless; full storage would keep returning it. */
+  private storedProfileLost = false
   /** Baked-profile ids by criteria key, for the no-param fallback path. */
   private readonly bakedProfiles = new Map<string, string>()
 
   constructor(opts: BRouterClientOptions = {}) {
     this.baseUrl = (opts.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '')
     this.doFetch = opts.fetchImpl ?? globalThis.fetch.bind(globalThis)
-    this.store = opts.store
+    this.store = opts.store && quietStore(opts.store)
     this.minRequestGapMs = opts.minRequestGapMs ?? MIN_REQUEST_GAP_MS
   }
 
@@ -64,6 +75,16 @@ export class BRouterClient implements RoutingProvider {
     if (req.waypoints.length < 2) {
       throw new RoutingError('A route needs at least two waypoints', 'no-route')
     }
+    try {
+      return await this.routeOnce(req)
+    } catch (err) {
+      if (!(err instanceof ProfileLostError)) throw err
+      this.forgetProfiles()
+      return this.routeOnce(req)
+    }
+  }
+
+  private async routeOnce(req: RouteRequest): Promise<RouteResult> {
     const caps = await this.capabilities()
     const params = profileParams(req.criteria)
 
@@ -80,6 +101,9 @@ export class BRouterClient implements RoutingProvider {
 
     const json = await this.getJson(url, req.signal, req.budget)
     const result = parseBRouterGeoJson(json)
+    if (this.routeCache.size >= MAX_CACHED_ROUTES) {
+      this.routeCache.delete(this.routeCache.keys().next().value!)
+    }
     this.routeCache.set(url, result)
     return result
   }
@@ -134,12 +158,22 @@ export class BRouterClient implements RoutingProvider {
   // --- profile upload ------------------------------------------------------
 
   private async ensureProfileUploaded(): Promise<string> {
-    const key = `mp:profile:${hashText(this.baseUrl + MOTORCYCLE_PROFILE_TEXT)}`
-    const remembered = this.store?.getItem(key)
+    const key = this.profileKey()
+    const remembered = this.storedProfileLost ? null : this.store?.getItem(key)
     if (remembered) return remembered
     const id = await this.uploadProfile(MOTORCYCLE_PROFILE_TEXT)
     this.store?.setItem(key, id)
     return id
+  }
+
+  private profileKey(): string {
+    return `mp:profile:${hashText(this.baseUrl + MOTORCYCLE_PROFILE_TEXT)}`
+  }
+
+  private forgetProfiles(): void {
+    this.caps = undefined
+    this.bakedProfiles.clear()
+    this.storedProfileLost = true
   }
 
   private async bakedProfileId(
@@ -155,20 +189,27 @@ export class BRouterClient implements RoutingProvider {
   }
 
   private async uploadProfile(text: string): Promise<string> {
-    const res = await this.enqueue(() =>
-      this.doFetch(`${this.baseUrl}/profile`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-        body: text,
-        signal: AbortSignal.timeout(30_000),
-      }),
-    )
+    let res: Response
+    try {
+      res = await this.enqueue(() =>
+        this.doFetch(`${this.baseUrl}/profile`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          body: text,
+          signal: AbortSignal.timeout(30_000),
+        }),
+      )
+    } catch {
+      // 'profile' ends a loop search at once: nothing can be routed without it.
+      throw new RoutingError('Could not reach the routing server. Check your connection and try again.', 'profile')
+    }
     if (!res.ok) {
       throw new RoutingError(`Profile upload failed (HTTP ${res.status})`, 'profile')
     }
     const body = (await res.json()) as { profileid?: string; error?: string }
     if (body.error) throw new RoutingError(body.error, 'profile')
     if (!body.profileid) throw new RoutingError('Profile upload returned no id', 'profile')
+    this.profileUploadedAt = Date.now()
     return body.profileid
   }
 
@@ -205,13 +246,23 @@ export class BRouterClient implements RoutingProvider {
           const timeout = AbortSignal.timeout(30_000)
           return this.doFetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
         })
-        if (res.status === 429 || res.status >= 500) {
-          lastError = new RoutingError(`BRouter is busy (HTTP ${res.status})`, 'server')
+        // BRouter answers a request for a profile it no longer has with a bare
+        // HTTP 500, which is why retrying the same id could never succeed.
+        if (res.status === 500 && Date.now() - this.profileUploadedAt > PROFILE_TRUST_MS) {
+          throw new ProfileLostError()
+        }
+        // The public server also refuses single requests with a 403 and accepts
+        // the next one, so that is worth a retry too, after a longer pause.
+        const refused = res.status === 403
+        if (refused || res.status === 429 || res.status >= 500) {
+          lastError = new RoutingError(refused ? serverMessage('', 403) : `BRouter is busy (HTTP ${res.status})`, 'server')
           if (attempt + 1 === MAX_RETRIES || budget?.remaining === 0) break
-          await delay(2 ** attempt * 500)
+          await delay(2 ** attempt * (refused ? 2000 : 500))
           continue
         }
         const text = await res.text()
+        // Only error bodies are searched for phrases; a route may contain any text.
+        if (res.ok && text.trimStart().startsWith('{')) return parseJson(text)
         if (/thread-priority-watchdog|operation killed|timeout/i.test(text)) {
           throw new RoutingError('The routing server stopped this candidate. Try a shorter route or another direction.', 'server')
         }
@@ -222,14 +273,11 @@ export class BRouterClient implements RoutingProvider {
         }
         if (!res.ok) throw new RoutingError(serverMessage(text, res.status), 'server')
         // BRouter reports routing failures as plain text with a 200 status.
-        if (!text.trimStart().startsWith('{')) {
-          throw new RoutingError(serverMessage(text, res.status), 'no-route')
-        }
-        return JSON.parse(text)
+        throw new RoutingError(serverMessage(text, res.status), 'no-route')
       } catch (err) {
         // HTTP 429/5xx retry above. A deterministic HTTP 400 or profile error
         // must not spend three requests repeating the same failed candidate.
-        if (err instanceof RoutingError) throw err
+        if (err instanceof RoutingError || err instanceof ProfileLostError) throw err
         if (signal?.aborted || (isAbort(err) && err instanceof Error && err.name === 'AbortError')) {
           throw new RoutingError('Request cancelled', 'aborted')
         }
@@ -251,8 +299,12 @@ export class BRouterClient implements RoutingProvider {
     const run = this.queue.then(async () => {
       const wait = this.lastRequestAt + this.minRequestGapMs - Date.now()
       if (wait > 0) await delay(wait)
-      this.lastRequestAt = Date.now()
-      return fn()
+      try {
+        return await fn()
+      } finally {
+        // The pause runs from the end of a request, or a slow one leaves no gap.
+        this.lastRequestAt = Date.now()
+      }
     })
     this.queue = run.catch(() => undefined)
     return run
@@ -273,6 +325,31 @@ function isAbort(err: unknown): boolean {
 }
 
 function serverMessage(text: string, status: number): string {
+  if (status === 403) {
+    return 'The routing server refused the request (HTTP 403). It may be limiting traffic; wait a minute and try again.'
+  }
   const trimmed = text.trim().slice(0, 300)
-  return trimmed || `BRouter returned HTTP ${status}`
+  // A proxy's HTML error page is noise to a rider.
+  if (!trimmed || trimmed.startsWith('<')) return `The routing server returned an error (HTTP ${status})`
+  return trimmed
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    throw new RoutingError('The routing server sent an incomplete response. Try again.', 'server')
+  }
+}
+
+/** Storage only saves us an upload; when it is full or blocked, routing must go on. */
+function quietStore(store: Pick<Storage, 'getItem' | 'setItem'>): Pick<Storage, 'getItem' | 'setItem'> {
+  return {
+    getItem(key) {
+      try { return store.getItem(key) } catch { return null }
+    },
+    setItem(key, value) {
+      try { store.setItem(key, value) } catch { /* see above */ }
+    },
+  }
 }

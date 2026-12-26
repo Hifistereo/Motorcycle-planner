@@ -69,10 +69,11 @@ const routeBody = {
   }],
 }
 
-const browser = await chromium.launch(process.env.PLAYWRIGHT_EXECUTABLE_PATH
+let browser
+try {
+browser = await chromium.launch(process.env.PLAYWRIGHT_EXECUTABLE_PATH
   ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH }
   : process.platform === 'win32' ? { channel: 'msedge' } : {})
-try {
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
 
 const errors = []
@@ -176,10 +177,9 @@ console.log('degraded banner shown:', await page.locator('.warn--banner').count(
 
 // Round-trip generation, through the UI.
 const allowBacktrack = page.getByRole('checkbox', { name: 'Allow out-and-back sections' })
-assert.equal(await allowBacktrack.isChecked(), false)
-await allowBacktrack.check()
+assert.equal(await allowBacktrack.isChecked(), true)
 const backtrackLimit = page.getByRole('spinbutton', { name: 'Maximum total out-and-back distance (km)' })
-assert.equal(await backtrackLimit.inputValue(), '10')
+assert.equal(await backtrackLimit.inputValue(), '5')
 await backtrackLimit.fill('12.5')
 await mkdir('output/playwright', { recursive: true })
 await page.screenshot({ path: 'output/playwright/out-and-back-controls.png' })
@@ -262,6 +262,6 @@ if (errors.length) {
   process.exit(1)
 }
 } finally {
-  await browser.close()
+  await browser?.close()
   preview.kill()
 }

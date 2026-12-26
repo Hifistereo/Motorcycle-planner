@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { destination, resample } from '../src/analysis/geo'
-import { detectBacktracking, sharedGeometry } from '../src/generate/backtracking'
+import { countedOutAndBack, detectBacktracking, sharedGeometry } from '../src/generate/backtracking'
 import { repairWaypoints } from '../src/generate/roundTrip'
 import type { Position } from '../src/types'
 const start: Position = [24, 57]
@@ -52,5 +52,44 @@ describe('directional backtracking', () => {
   it('detects duplicate geometry despite different vertex density', () => {
     const line = feedback().coords
     expect(sharedGeometry(line, resample(line, 43))).toBeGreaterThan(0.85)
+  })
+  it('does not hold the shared street out of town against the limit', () => {
+    const loop = (stem: number) => {
+      const a = p(stem, 0)
+      return detectBacktracking([start, a, p(20_000, 20_000), p(0, 20_000), a, start])
+    }
+    const short = loop(700)
+    expect(short.totalM).toBeCloseTo(1400, -1)
+    expect(countedOutAndBack(short)).toBeCloseTo(0, 0)
+    // Beyond 1.5 km each way the rest counts in full.
+    expect(countedOutAndBack(loop(4000))).toBeCloseTo(5000, -1)
+  })
+  it('still counts a dead end that is not at the start', () => {
+    const f = feedback()
+    expect(countedOutAndBack(detectBacktracking(f.coords))).toBeCloseTo(17_960, -1)
+  })
+  it('counts one section once on a long, winding route', () => {
+    // Measured along its samples, a winding line comes out shorter than it is.
+    // That shifted the second pass by 200 m or more and counted it twice.
+    const wiggle: Position[] = Array.from({ length: 4000 }, (_, i) => p(300 + i * 5, 300 + (i % 2) * 12))
+    const spur = [p(0, 0), p(300, 300)]
+    const result = detectBacktracking([...spur, ...wiggle, p(20_000, 9000), p(300, 9000), ...[...spur].reverse()])
+    expect(result.totalM).toBeLessThan(2 * 424 + 60)
+  })
+  it('repairs a via that the router snapped to a road several hundred metres away', () => {
+    const f = feedback()
+    const asked = destination(f.tipA, 200, 700)
+    const waypoints = [start, asked, f.b, start].map(([lon, lat], i) => ({ lon, lat, id: String(i) }))
+    const repaired = repairWaypoints({ waypoints, backtracking: detectBacktracking(f.coords) })!
+    expect(repaired[1]!.lat).toBeCloseTo(f.a[1], 5)
+  })
+  it('moves the via out of the whole excursion, across a split carriageway', () => {
+    const a = p(10_000, 0), tip = p(10_000, -9000)
+    // The same road for 4 km, 150 m of separate carriageways, then the same road again.
+    const coords = [start, a, p(10_000, -4000), p(10_060, -4075), p(10_000, -4150), tip,
+      p(10_000, -4150), p(9940, -4075), p(10_000, -4000), a, p(20_000, 10_000), start]
+    const waypoints = [start, tip, p(20_000, 10_000), start].map(([lon, lat], i) => ({ lon, lat, id: String(i) }))
+    const repaired = repairWaypoints({ waypoints, backtracking: detectBacktracking(coords) })!
+    expect(repaired[1]!.lat).toBeCloseTo(a[1], 4)
   })
 })

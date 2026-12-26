@@ -56,7 +56,7 @@ export function GeneratePanel() {
         <span className="field__label">Maximum total out-and-back distance (km)</span>
         <input type="number" min={0} max={targetKm} step={0.1} value={options.maxOutAndBackM / 1000}
           onChange={(e) => setOptions({ maxOutAndBackM: Math.min(targetKm * 1000, Math.max(0, Number(e.target.value) * 1000)) })} />
-        <span className="hint">Both directions count, including access near the start: 4.5 km out + 4.5 km back = 9 km.</span>
+        <span className="hint">Both directions count: 2.5 km out + 2.5 km back = 5 km. Roads shared within 1.5 km of the start are not counted.</span>
       </label>}
       <button
         type="button"

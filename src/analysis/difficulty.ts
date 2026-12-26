@@ -2,7 +2,7 @@ import { clamp, normalise } from './geo'
 import type { CurvatureMetrics } from './curvature'
 import type { ElevationMetrics } from './elevation'
 import type { WayTagBreakdown } from './waytags'
-import { unpavedRatio } from './waytags'
+import { unknownSurfaceRatio, unpavedRatio } from './waytags'
 import type { DifficultyLevel } from '../criteria/schema'
 
 export interface DifficultyRating {
@@ -63,7 +63,10 @@ export function rateDifficulty(
   if (curvature.hairpinsPerKm > 1) {
     drivers.push(`${curvature.hairpinsPerKm.toFixed(1)} hairpins/km`)
   }
-  if (!drivers.length) drivers.push('sealed roads, no sustained steep sections')
+  const unknown = tags.available ? unknownSurfaceRatio(tags) : 1
+  if (!drivers.length) {
+    drivers.push(unknown > 0.1 ? 'no sustained steep sections' : 'sealed roads, no sustained steep sections')
+  }
 
   return {
     level: levelFromScore(score),

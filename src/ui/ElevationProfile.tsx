@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { Position } from '../types'
-import { cumulativeDistances } from '../analysis/geo'
+import { cumulativeDistances, extent } from '../analysis/geo'
 
 /**
  * Hand-rolled SVG rather than a charting library: it is one path and one axis,
@@ -30,8 +30,7 @@ function buildPath(coords: Position[]) {
   if (total === 0) return undefined
 
   const elevations = points.map((c) => c[2] as number)
-  const min = Math.min(...elevations)
-  const max = Math.max(...elevations)
+  const [min, max] = extent(elevations)
   const span = Math.max(1, max - min)
 
   // One sample per horizontal percent is plenty at this size and keeps the

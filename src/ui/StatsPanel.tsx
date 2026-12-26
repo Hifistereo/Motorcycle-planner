@@ -1,6 +1,6 @@
 import { usePlanner } from '../state/store'
 import { DIFFICULTY_LABELS } from '../criteria/schema'
-import { unpavedRatio, type WayTagBreakdown } from '../analysis/waytags'
+import { unknownSurfaceRatio, unpavedRatio, type WayTagBreakdown } from '../analysis/waytags'
 import { ElevationProfile } from './ElevationProfile'
 import { duration, km, metres, percent } from './format'
 
@@ -75,6 +75,7 @@ export function StatsPanel() {
             <dt>Surface</dt>
             <dd>
               {percent(unpavedRatio(tags))} unpaved
+              {unknownSurfaceRatio(tags) >= 0.005 ? ` · ${percent(unknownSurfaceRatio(tags))} unknown` : ''}
               {tags.worstTrackGrade ? ` · tracks to grade ${tags.worstTrackGrade}` : ''}
             </dd>
           </div>
@@ -85,6 +86,12 @@ export function StatsPanel() {
       {elevation.available && <ElevationProfile coords={route.coordinates} />}
 
       <p className="hint">{difficulty.drivers.join(' · ')}</p>
+
+      {tags.available && unknownSurfaceRatio(tags) > 0.1 && (
+        <p className="warn">
+          OpenStreetMap has no surface data for {km(tags.surface.unknown)} of this route. Those roads may be unpaved.
+        </p>
+      )}
 
       {!tags.available && (
         <p className="warn">

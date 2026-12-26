@@ -145,10 +145,11 @@ refreshed.
   and true curvature is only measured afterwards. Routes will not match
   Kurviger's, whose curvy routing is proprietary.
 - **Round-trip generation uses at most eight routing GETs**, including retries,
-  plus profile initialization. The default disallows detected out-and-back sections.
-  Enable **Allow out-and-back sections** to set a total kilometre allowance;
-  both directions and shared access near the start count. If no option meets the
-  limit, generation explains the limitation rather than silently relaxing it.
+  plus profile initialization. By default 5 km of out-and-back riding is allowed,
+  counting both directions; roads shared within 1.5 km of the start are free,
+  because most start points have only one way out. Loops shorter than half or
+  longer than 1.5 times the target are not offered. If nothing qualifies,
+  generation says why rather than silently relaxing the limit.
 - **Backtracking is a geometry estimate.** Exact reverse edges are combined with
   direction-aware sampled matching (20 m spacing, 15 m proximity, 150° reversal,
   at least 100 m continuous approximate matching). Nearby parallel roads can be
@@ -156,6 +157,9 @@ refreshed.
 - **Surface analysis depends on the server returning way tags.** If the
   `messages` block is missing, the app says so and falls back to geometry and
   elevation only rather than implying a fully paved route.
+- **Many roads have no surface tag.** Untagged tracks count as unpaved. Other
+  untagged roads are reported as unknown, never as paved, and cost a little more
+  when the unpaved slider is low, so a "paved" route can still contain some.
 - **The public BRouter server has no SLA** — rate limits, route-length caps and
   occasional downtime. Very long routes (roughly 500 km+, or many via points)
   may need splitting.

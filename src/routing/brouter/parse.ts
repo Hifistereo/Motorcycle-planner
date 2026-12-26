@@ -1,5 +1,6 @@
 import type { Position, RouteResult, RouteSegment } from '../../types'
-import { cumulativeDistances } from '../../analysis/geo'
+import { cumulativeDistances, isValidLonLat } from '../../analysis/geo'
+import { RoutingError } from '../provider'
 
 /**
  * BRouter's `messages` table, one row per stretch of route sharing the same OSM
@@ -14,7 +15,8 @@ import { cumulativeDistances } from '../../analysis/geo'
 const COL_DISTANCE = 3
 const COL_WAY_TAGS = 9
 
-export class BRouterResponseError extends Error {}
+/** A RoutingError, so one bad answer skips a loop candidate instead of ending the search. */
+export class BRouterResponseError extends RoutingError {}
 
 export function parseBRouterGeoJson(json: unknown): RouteResult {
   const fc = json as {
@@ -29,6 +31,9 @@ export function parseBRouterGeoJson(json: unknown): RouteResult {
   const coordinates = feature.geometry.coordinates as Position[]
   if (!Array.isArray(coordinates) || coordinates.length < 2) {
     throw new BRouterResponseError('BRouter returned a degenerate route')
+  }
+  if (!coordinates.every((c) => Array.isArray(c) && isValidLonLat(c[0], c[1]))) {
+    throw new BRouterResponseError('BRouter returned invalid coordinates')
   }
 
   const props = feature.properties ?? {}

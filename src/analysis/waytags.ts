@@ -63,6 +63,8 @@ const UNPAVED = new Set([
   'grass_paver',
   'pebblestone',
   'rock',
+  'stone',
+  'clay',
   'woodchips',
 ])
 
@@ -142,12 +144,9 @@ export function surfaceClassOf(tags: Record<string, string>): SurfaceClass {
     if (PAVED.has(surface)) return 'paved'
     if (UNPAVED.has(surface)) return 'unpaved'
   }
-  // An untagged track is far more often unpaved than not; an untagged
-  // classified road is far more often sealed. Anything else stays unknown.
-  const highway = tags['highway']
-  if (highway === 'track') return 'unpaved'
-  if (highway && highway !== 'track' && roadClassOf(highway) !== 'other') return 'unknown'
-  return 'unknown'
+  // An untagged track is far more often unpaved than not. Every other untagged
+  // road stays unknown: assuming it is paved is how riders end up on gravel.
+  return tags['highway'] === 'track' ? 'unpaved' : 'unknown'
 }
 
 function trackGradeOf(tracktype: string | undefined): number {
@@ -155,10 +154,18 @@ function trackGradeOf(tracktype: string | undefined): number {
   return m ? Number(m[1]) : 0
 }
 
-/** Share of the tagged route on unpaved surfaces, 0..1. */
+/**
+ * Share of the whole tagged route known to be unpaved, 0..1. Roads without
+ * surface data count towards the length but not as unpaved, so read this
+ * together with `unknownSurfaceRatio`.
+ */
 export function unpavedRatio(b: WayTagBreakdown): number {
-  const known = b.surface.paved + b.surface.unpaved
-  return known > 0 ? b.surface.unpaved / known : 0
+  return b.taggedMetres > 0 ? b.surface.unpaved / b.taggedMetres : 0
+}
+
+/** Share of the tagged route whose surface nobody has recorded, 0..1. */
+export function unknownSurfaceRatio(b: WayTagBreakdown): number {
+  return b.taggedMetres > 0 ? b.surface.unknown / b.taggedMetres : 0
 }
 
 /** Share of the tagged route on small roads (tertiary and below), 0..1. */

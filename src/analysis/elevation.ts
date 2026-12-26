@@ -1,5 +1,5 @@
 import type { Position } from '../types'
-import { haversine, resample } from './geo'
+import { extent, haversine, resample } from './geo'
 
 export interface ElevationMetrics {
   /** True when the geometry carried elevation at all. */
@@ -69,12 +69,13 @@ export function elevationMetrics(coords: Position[]): ElevationMetrics {
   for (let i = 1; i < line.length; i++) length += haversine(line[i - 1]!, line[i]!)
 
   const km = Math.max(length / 1000, 1e-6)
+  const [lowest, highest] = extent(elevations)
   return {
     available: true,
     ascent: Math.round(ascent),
     descent: Math.round(descent),
-    minElevation: Math.round(Math.min(...elevations)),
-    maxElevation: Math.round(Math.max(...elevations)),
+    minElevation: Math.round(lowest),
+    maxElevation: Math.round(highest),
     ascentPerKm: ascent / km,
     maxGradient,
     avgGradient: gradientCount ? gradientSum / gradientCount : 0,

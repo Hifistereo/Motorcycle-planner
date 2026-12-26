@@ -1,11 +1,11 @@
 import type { RouteAnalysis } from '../analysis'
-import { destination, haversine } from '../analysis/geo'
+import { destination, haversine, lineLength } from '../analysis/geo'
 import type { RouteCriteria } from '../criteria/schema'
 import type { RoutingProvider } from '../routing/provider'
 import { RoutingError } from '../routing/provider'
 import type { Direction, RouteResult, Waypoint } from '../types'
 import type { ShapeMetrics } from './overlap'
-import type { Backtracking } from './backtracking'
+import { countedOutAndBack, type Backtrack, type Backtracking } from './backtracking'
 import { createEvaluator } from './evaluation'
 import { normaliseOptions, type RoundTripOptions } from './options'
 import { scoreCandidate, type CandidateScore } from './score'
@@ -27,6 +27,8 @@ export interface RoundTripCandidate {
   id: string
   skeleton: string
   waypoints: Waypoint[]
+  /** Departure bearing sent to the router; the same loop needs it again when recalculated. */
+  heading: number
   route: RouteResult
   analysis: RouteAnalysis
   shape: ShapeMetrics
@@ -59,16 +61,39 @@ export function seedWaypoints(start: { lon: number; lat: number }, seed: Seed): 
   })
   return [{ id: `${seed.id}-start`, ...start, name: 'Start' }, ...vias, { id: `${seed.id}-end`, ...start, name: 'Finish' }]
 }
+/**
+ * How far BRouter may move a generated via to reach a road. Live loops around
+ * Riga snapped 437 m and 700 m away; a tighter match left 24 km dead ends in.
+ */
+const MAX_SNAP_M = 1500
+/** Less than half or more than 1.5 times the requested ride is not a suggestion. */
+const MAX_DEVIATION = 0.5
+/** Gaps this short (a junction, a split carriageway) do not end an excursion. */
+const EXCURSION_GAP_M = 300
+
+/** Where the whole excursion leaves the loop, following it out through short gaps. */
+function excursionStart(spur: Backtrack, sections: Backtrack[]): Backtrack {
+  let outer = spur
+  for (;;) {
+    const next = sections.find((s) => s.outbound.fromM < outer.outbound.fromM && s.inbound.toM > outer.inbound.toM &&
+      outer.outbound.fromM - s.outbound.toM < EXCURSION_GAP_M && s.inbound.fromM - outer.inbound.toM < EXCURSION_GAP_M)
+    if (!next) return outer
+    outer = next
+  }
+}
 /** Only called for generator-owned waypoints. User route points never enter this path. */
 export function repairWaypoints(candidate: Pick<RoundTripCandidate, 'waypoints' | 'backtracking'>): Waypoint[] | undefined {
   let changed = false
   const points = candidate.waypoints.map((point, i, all) => {
     if (i === 0 || i === all.length - 1) return point
-    const spur = candidate.backtracking.sections.filter((s) => s.spur && haversine([point.lon, point.lat], s.tip) < 100)
+    const { sections } = candidate.backtracking
+    const spur = sections.filter((s) => s.spur && haversine([point.lon, point.lat], s.tip) < MAX_SNAP_M)
       .sort((a, b) => (b.outbound.toM - b.outbound.fromM) - (a.outbound.toM - a.outbound.fromM))[0]
-    if (!spur || haversine([point.lon, point.lat], spur.junction) < 25) return point
+    if (!spur) return point
+    const { junction } = excursionStart(spur, sections)
+    if (haversine([point.lon, point.lat], junction) < 25) return point
     changed = true
-    return { ...point, lon: spur.junction[0], lat: spur.junction[1] }
+    return { ...point, lon: junction[0], lat: junction[1] }
   })
   if (!changed) return undefined
   return points.filter((p, i) => i === 0 || i === points.length - 1 || haversine([p.lon, p.lat], [points[i - 1]!.lon, points[i - 1]!.lat]) > 20)
@@ -86,7 +111,7 @@ export async function generateRoundTrip(provider: RoutingProvider, req: RoundTri
   const checkAbort = () => { if (req.signal?.aborted) throw new RoutingError('Generation cancelled', 'aborted') }
   const publish = async () => {
     checkAbort()
-    const eligible = candidates.filter((c) => c.withinOutAndBackLimit).sort(byScore)
+    const eligible = candidates.filter((c) => c.withinOutAndBackLimit && Math.abs(c.distanceDeviation) <= MAX_DEVIATION).sort(byScore)
     const indices = await evaluator.distinct(eligible.map((c) => c.route))
     results = indices.map((i) => eligible[i]!)
     checkAbort()
@@ -98,15 +123,16 @@ export async function generateRoundTrip(provider: RoutingProvider, req: RoundTri
     if (budget.remaining <= 0 || attempts >= 8) return undefined
     attempts++
     const before = budget.used
+    const heading = toPolar(seed.skeleton.points[0]!, seed.scale, seed.rotation).bearing
     try {
       const route = await provider.route({ waypoints: points, criteria: req.criteria, alternativeIdx: seed.alternativeIdx,
-        heading: toPolar(seed.skeleton.points[0]!, seed.scale, seed.rotation).bearing, budget,
+        heading, budget,
         ...(req.signal ? { signal: req.signal } : {}) })
       checkAbort()
       const evaluated = await evaluator.evaluate(route)
       checkAbort()
-      return { id: seed.id, skeleton: seed.skeleton.name, waypoints: points, route, ...evaluated, seed,
-        withinOutAndBackLimit: evaluated.backtracking.totalM <= limit + 0.01,
+      return { id: seed.id, skeleton: seed.skeleton.name, waypoints: points, heading, route, ...evaluated, seed,
+        withinOutAndBackLimit: countedOutAndBack(evaluated.backtracking) <= limit + 0.01,
         distanceDeviation: (route.distance - req.targetDistanceM) / req.targetDistanceM,
         score: scoreCandidate(evaluated.analysis, evaluated.shape, req.criteria, req.targetDistanceM) }
     } catch (err) {
@@ -130,15 +156,16 @@ export async function generateRoundTrip(provider: RoutingProvider, req: RoundTri
     let replacement = 4
     while (budget.remaining > 0 && attempts < 8 && !goodEnough()) {
       const broken = candidates.filter((c) => !c.withinOutAndBackLimit && !c.repaired)
-        .sort((a, b) => a.backtracking.totalM - b.backtracking.totalM)[0]
+        .sort((a, b) => countedOutAndBack(a.backtracking) - countedOutAndBack(b.backtracking))[0]
       if (broken) {
         broken.repaired = true
         const points = repairWaypoints(broken)
-        if (points) {
+        // Junctions close to the start leave no loop worth spending a request on.
+        if (points && lineLength(points.map((p) => [p.lon, p.lat])) > req.targetDistanceM * 0.3) {
           phase = 'repairing'; req.onResults?.(results, phase, budget.used)
           const repaired = await attempt({ ...broken.seed, id: `${broken.id}-repair` }, points)
           if (repaired && repaired.backtracking.totalM < broken.backtracking.totalM) {
-            repaired.repaired = true; candidates.push(repaired)
+            candidates.push(repaired) // Unmarked, so what is still wrong can be repaired in turn.
           }
           await publish(); continue
         }
@@ -166,7 +193,10 @@ export async function generateRoundTrip(provider: RoutingProvider, req: RoundTri
     checkAbort()
     if (!results.length) {
       if (candidates.length) {
-        const least = Math.min(...candidates.map((c) => c.backtracking.totalM))
+        if (candidates.some((c) => c.withinOutAndBackLimit)) {
+          throw new RoutingError('The loops found here are far from the target distance. Change the distance, direction or start point.', 'no-route')
+        }
+        const least = Math.min(...candidates.map((c) => countedOutAndBack(c.backtracking)))
         throw new RoutingError(`No loop meets the out-and-back limit. The closest evaluated option contains ${(least / 1000).toFixed(1)} km out-and-back. Change the limit, direction or start point.`, 'no-route')
       }
       throw serviceError ?? new RoutingError('Could not build a loop. Try a different distance, direction or start.', 'no-route')

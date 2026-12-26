@@ -1,5 +1,8 @@
 # Round-trip quality update — 5 September 2026
 
+> Historical record. Defaults, start access and via repair have changed since;
+> the README describes the current behaviour.
+
 Implemented the approved out-and-back controls, detection, generated-via repair,
 distance-first ranking, progressive results, duplicate removal and worker analysis.
 

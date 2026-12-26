@@ -5,6 +5,23 @@ export const EARTH_RADIUS_M = 6_371_008.8
 const toRad = (deg: number) => (deg * Math.PI) / 180
 const toDeg = (rad: number) => (rad * 180) / Math.PI
 
+/** Guards every place coordinates enter from outside: links, files, storage. */
+export function isValidLonLat(lon: unknown, lat: unknown): boolean {
+  return typeof lon === 'number' && typeof lat === 'number' &&
+    Math.abs(lon) <= 180 && Math.abs(lat) <= 90
+}
+
+/** Smallest and largest value. A spread into Math.min overflows the stack on long routes. */
+export function extent(values: number[]): [number, number] {
+  let lo = Infinity
+  let hi = -Infinity
+  for (const v of values) {
+    if (v < lo) lo = v
+    if (v > hi) hi = v
+  }
+  return [lo, hi]
+}
+
 /** Great-circle distance in metres. */
 export function haversine(a: Position, b: Position): number {
   const dLat = toRad(b[1] - a[1])

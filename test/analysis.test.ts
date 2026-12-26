@@ -180,3 +180,9 @@ describe('drag-to-insert', () => {
     expect(legIndexAt([], waypoints, [11.5, 47])).toBe(2)
   })
 })
+
+it('analyses a 3,000 km route with elevation without overflowing the stack', () => {
+  const coordinates: Position[] = Array.from({ length: 20_000 }, (_, i) => [i * 0.002, 47, 400 + Math.sin(i / 50) * 300])
+  const { elevation } = analyseRoute({ coordinates, distance: 3_000_000, segments: [] })
+  expect(elevation).toMatchObject({ available: true, minElevation: 100, maxElevation: 700 })
+})
