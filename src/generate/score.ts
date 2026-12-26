@@ -1,7 +1,7 @@
 import type { RouteAnalysis } from '../analysis'
 import { clamp, normalise } from '../analysis/geo'
 import type { RouteCriteria } from '../criteria/schema'
-import { bigRoadRatio, smallRoadRatio, unpavedRatio } from '../analysis/waytags'
+import { bigRoadRatio, smallRoadRatio, unknownSurfaceRatio, unpavedRatio } from '../analysis/waytags'
 import type { ShapeMetrics } from './overlap'
 
 export interface CandidateScore {
@@ -80,7 +80,11 @@ function tagMatch(analysis: RouteAnalysis, criteria: RouteCriteria): number {
   const wantSmall = criteria.smallRoads / 100
   const wantUnpaved = criteria.unpaved / 100
   const smallMatch = 1 - Math.abs(smallRoadRatio(analysis.tags) - wantSmall)
-  const unpavedMatch = 1 - Math.abs(unpavedRatio(analysis.tags) - wantUnpaved)
+  // Roads of unknown surface could go either way, so score the midpoint of the
+  // two extremes instead of quietly crediting them as paved.
+  const least = unpavedRatio(analysis.tags)
+  const most = least + unknownSurfaceRatio(analysis.tags)
+  const unpavedMatch = 1 - (Math.abs(least - wantUnpaved) + Math.abs(most - wantUnpaved)) / 2
   const bigRoadMatch = 1 - clamp(bigRoadRatio(analysis.tags) / 0.3, 0, 1) * wantSmall
   const withinDifficulty = analysis.difficulty.level <= criteria.difficulty ? 1 : 0.6
 

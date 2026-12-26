@@ -9,6 +9,7 @@ import type { Direction, RouteResult, Waypoint } from '../types'
 import { decodeState, encodeState } from './urlCodec'
 import { loadSavedRoutes, persistSavedRoutes, type SavedRoute } from './storage'
 import { defaultWaypointName } from '../io/gpx'
+import { countedOutAndBack } from '../generate/backtracking'
 import { normaliseOptions, DEFAULT_ROUND_TRIP_OPTIONS, type RoundTripOptions } from '../generate/options'
 import type { Backtracking } from '../generate/backtracking'
 import { createEvaluator } from '../generate/evaluation'
@@ -18,8 +19,17 @@ const ROUTE_DEBOUNCE_MS = 350
 
 const provider = new BRouterClient({
   baseUrl: import.meta.env['VITE_BROUTER_URL'] as string | undefined,
-  store: typeof sessionStorage !== 'undefined' ? sessionStorage : undefined,
+  store: sessionStore(),
 })
+
+/** Merely reading `sessionStorage` throws when the browser blocks site data. */
+function sessionStore(): Storage | undefined {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
+  } catch {
+    return undefined
+  }
+}
 
 export interface GenerationState {
   phase?: GenerationPhase
@@ -38,6 +48,8 @@ interface PlannerState {
   criteria: RouteCriteria
   presetId: string | undefined
   route: RouteResult | undefined
+  /** Departure bearing of an accepted loop. Editing its points makes it meaningless. */
+  routeHeading: number | undefined
   analysis: RouteAnalysis | undefined
   routing: boolean
   error: string | undefined
@@ -62,7 +74,8 @@ interface PlannerState {
   acceptCandidate(id: string): void
   dismissCandidates(): void
 
-  saveCurrent(name: string): void
+  /** False when the browser refused to store it; it then lasts only until reload. */
+  saveCurrent(name: string): boolean
   loadSaved(id: string): void
   deleteSaved(id: string): void
   shareUrl(): string
@@ -81,14 +94,20 @@ export const usePlanner = create<PlannerState>((set, get) => {
   const scheduleRoute = () => {
     inFlight?.abort()
     generationAbort?.abort()
-    set({ route: undefined, routeBacktracking: undefined, analysis: undefined, routing: get().waypoints.length >= 2,
+    set({ route: undefined, routeBacktracking: undefined, analysis: undefined, error: undefined, routing: get().waypoints.length >= 2,
       generation: { running: false, done: 0, total: 0, candidates: [] } })
     if (debounceTimer) clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => void runRoute(), ROUTE_DEBOUNCE_MS)
   }
 
+  /** Starting a loop search drops a pending route; bring it back if no loop was chosen. */
+  const resumeRoute = () => {
+    const { route, routing, error, waypoints } = get()
+    if (!route && !routing && !error && waypoints.length >= 2) void runRoute()
+  }
+
   const runRoute = async () => {
-    const { waypoints, criteria } = get()
+    const { waypoints, criteria, routeHeading: heading } = get()
     inFlight?.abort()
 
     if (waypoints.length < 2) {
@@ -101,11 +120,15 @@ export const usePlanner = create<PlannerState>((set, get) => {
     set({ routing: true, error: undefined })
 
     try {
-      const route = await provider.route({ waypoints, criteria, signal: controller.signal })
+      const route = await provider.route({ waypoints, criteria, signal: controller.signal,
+        ...(heading !== undefined ? { heading } : {}) })
       if (controller.signal.aborted) return
       const evaluator = createEvaluator(controller.signal)
       try {
-        const evaluated = await evaluator.evaluate(route)
+        const evaluated = await evaluator.evaluate(route).catch((err: unknown) => {
+          if (controller.signal.aborted) throw err
+          throw new RoutingError('The route was found, but analysing it failed. Try a shorter route.')
+        })
         if (controller.signal.aborted) return
         set({ route, analysis: evaluated.analysis, routeBacktracking: evaluated.backtracking, routing: false, error: undefined })
       } finally { evaluator.close() }
@@ -116,7 +139,11 @@ export const usePlanner = create<PlannerState>((set, get) => {
       if (!probed) {
         probed = true
         const supported = await provider.verifyProfileParams({ waypoints, criteria })
-        if (!supported) set({ degradedProfileParams: true })
+        if (!supported) {
+          set({ degradedProfileParams: true })
+          // The route on screen was calculated without the rider's criteria.
+          if (!controller.signal.aborted) void runRoute()
+        }
       }
     } catch (err) {
       if (controller.signal.aborted) return
@@ -136,7 +163,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
     }))
 
   const commit = (waypoints: Waypoint[]) => {
-    set({ waypoints: renameSequentially(waypoints) })
+    set({ waypoints: renameSequentially(waypoints), routeHeading: undefined })
     scheduleRoute()
   }
 
@@ -147,11 +174,13 @@ export const usePlanner = create<PlannerState>((set, get) => {
       generationAbort?.abort()
       set({ roundTripOptions: normaliseOptions({ ...get().roundTripOptions, ...patch }),
         generation: { running: false, done: 0, total: 0, candidates: [] } })
+      resumeRoute()
     },
     waypoints: [],
     criteria: DEFAULT_CRITERIA,
     presetId: 'curvy',
     route: undefined,
+    routeHeading: undefined,
     analysis: undefined,
     routing: false,
     error: undefined,
@@ -189,7 +218,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
       if (debounceTimer) clearTimeout(debounceTimer)
       inFlight?.abort()
       generationAbort?.abort()
-      set({ waypoints: [], route: undefined, routeBacktracking: undefined, analysis: undefined, error: undefined, routing: false,
+      set({ waypoints: [], routeHeading: undefined, route: undefined, routeBacktracking: undefined, analysis: undefined, error: undefined, routing: false,
         generation: { running: false, done: 0, total: 0, candidates: [] } })
     },
 
@@ -265,6 +294,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
             error: err instanceof Error ? err.message : 'Could not generate a loop.',
           },
         })
+        resumeRoute()
       }
     },
 
@@ -272,7 +302,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
       const candidate = get().generation.candidates.find((c) => c.id === id)
       if (!candidate || !candidate.withinOutAndBackLimit) return
       const allowed = get().roundTripOptions.allowOutAndBack ? get().roundTripOptions.maxOutAndBackM : 0
-      if (candidate.backtracking.totalM > allowed + 0.01) return
+      if (countedOutAndBack(candidate.backtracking) > allowed + 0.01) return
       generationAbort?.abort()
       if (debounceTimer) clearTimeout(debounceTimer)
       inFlight?.abort()
@@ -281,6 +311,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
         error: undefined,
         waypoints: renameSequentially(candidate.waypoints.map((w) => ({ ...w, id: makeId() }))),
         route: candidate.route,
+        routeHeading: candidate.heading,
         routeBacktracking: candidate.backtracking,
         analysis: candidate.analysis,
         generation: { running: false, done: 0, total: 0, candidates: [] },
@@ -290,24 +321,26 @@ export const usePlanner = create<PlannerState>((set, get) => {
     dismissCandidates() {
       generationAbort?.abort()
       set({ generation: { running: false, done: 0, total: 0, candidates: [] } })
+      resumeRoute()
     },
 
     saveCurrent(name) {
-      const { waypoints, criteria, route, analysis, savedRoutes } = get()
-      if (waypoints.length < 2) return
+      const { waypoints, criteria, route, routeHeading, analysis, savedRoutes } = get()
+      if (waypoints.length < 2) return false
       const entry: SavedRoute = {
-        id: `route-${Date.now().toString(36)}`,
+        id: `route-${makeId()}`,
         name: name.trim() || 'Untitled route',
         savedAt: Date.now(),
         waypoints,
         criteria,
         roundTripOptions: get().roundTripOptions,
+        ...(routeHeading !== undefined ? { heading: routeHeading } : {}),
         ...(route ? { distance: route.distance } : {}),
         ...(analysis ? { twistiness: analysis.curvature.twistiness } : {}),
       }
       const next = [entry, ...savedRoutes]
-      persistSavedRoutes(next)
       set({ savedRoutes: next })
+      return persistSavedRoutes(next)
     },
 
     loadSaved(id) {
@@ -315,6 +348,8 @@ export const usePlanner = create<PlannerState>((set, get) => {
       if (!entry) return
       set({ criteria: entry.criteria, presetId: matchPreset(entry.criteria), roundTripOptions: normaliseOptions(entry.roundTripOptions) })
       commit(entry.waypoints.map((w) => ({ ...w, id: makeId() })))
+      // After commit, which clears it; routing only starts once the debounce ends.
+      set({ routeHeading: entry.heading })
     },
 
     deleteSaved(id) {

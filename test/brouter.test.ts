@@ -64,7 +64,8 @@ describe('BRouter response parsing', () => {
     expect(breakdown.roadClass.track).toBe(700)
     expect(breakdown.worstTrackGrade).toBe(3)
     expect(breakdown.roughMetres).toBe(700)
-    expect(unpavedRatio(breakdown)).toBeCloseTo(700 / 1600, 3)
+    // Of the whole route: the 500 m without surface data are unknown, not paved.
+    expect(unpavedRatio(breakdown)).toBeCloseTo(700 / 2100, 3)
     expect(smallRoadRatio(breakdown)).toBeCloseTo(1, 3)
   })
 

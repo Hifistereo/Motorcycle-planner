@@ -1,6 +1,7 @@
 import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from 'lz-string'
 import type { RouteCriteria } from '../criteria/schema'
-import { DEFAULT_CRITERIA } from '../criteria/presets'
+import { parseCriteria } from '../criteria/validate'
+import { isValidLonLat } from '../analysis/geo'
 import type { Waypoint } from '../types'
 import { normaliseOptions, type RoundTripOptions } from '../generate/options'
 
@@ -20,6 +21,8 @@ interface Payload {
 }
 
 const SCALE = 1e5
+/** Far beyond any plan the server would route; a longer list is a broken link. */
+const MAX_WAYPOINTS = 200
 
 export function encodeState(waypoints: Waypoint[], criteria: RouteCriteria, options?: RoundTripOptions): string {
   const w: number[] = []
@@ -59,7 +62,11 @@ export function decodeState(
     const json = decompressFromEncodedURIComponent(encoded)
     if (!json) return undefined
     const payload = JSON.parse(json) as Payload
-    if (payload.v !== 1 || !Array.isArray(payload.w)) return undefined
+    if (payload?.v !== 1 || !Array.isArray(payload.w)) return undefined
+    if (payload.w.length % 2 || payload.w.length > MAX_WAYPOINTS * 2) return undefined
+    // Checked before summing: adding a string would turn the total into text.
+    if (!payload.w.every((v) => Number.isFinite(v))) return undefined
+    const names = Array.isArray(payload.n) ? payload.n : []
 
     const waypoints: Waypoint[] = []
     let lon = 0
@@ -67,7 +74,8 @@ export function decodeState(
     for (let i = 0; i + 1 < payload.w.length; i += 2) {
       lon += payload.w[i]!
       lat += payload.w[i + 1]!
-      const name = payload.n?.[i / 2]
+      if (!isValidLonLat(lon / SCALE, lat / SCALE)) return undefined
+      const name = names[i / 2]
       waypoints.push({
         id: `url-${i / 2}`,
         lon: lon / SCALE,
@@ -77,15 +85,9 @@ export function decodeState(
     }
 
     const [curviness, smallRoads, unpaved, difficulty, maxTrackGrade, avoid] = payload.c ?? []
-    const criteria: RouteCriteria = {
-      ...DEFAULT_CRITERIA,
-      curviness: curviness ?? DEFAULT_CRITERIA.curviness,
-      smallRoads: smallRoads ?? DEFAULT_CRITERIA.smallRoads,
-      unpaved: unpaved ?? DEFAULT_CRITERIA.unpaved,
-      difficulty: (difficulty ?? DEFAULT_CRITERIA.difficulty) as RouteCriteria['difficulty'],
-      ...unpackAvoid(avoid ?? 0),
-    }
-    if (maxTrackGrade) criteria.maxTrackGrade = maxTrackGrade as RouteCriteria['maxTrackGrade']
+    const criteria = parseCriteria({ curviness, smallRoads, unpaved, difficulty,
+      maxTrackGrade: maxTrackGrade || undefined, ...unpackAvoid(avoid ?? 0) })
+    if (!criteria) return undefined
 
     return { waypoints, criteria, roundTripOptions: normaliseOptions(payload.g) }
   } catch {

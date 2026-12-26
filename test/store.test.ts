@@ -58,3 +58,49 @@ it('editing aborts the old request before the debounce elapses', async () => {
   expect((mocks.route.mock.calls[0]![0] as RouteRequest).signal?.aborted).toBe(true)
   expect(mocks.route).toHaveBeenCalledTimes(1)
 })
+
+const line: RouteResult = { coordinates: [[24.1, 56.9], [24.2, 56.9], [24.3, 56.8]], distance: 20000, segments: [] }
+
+it('recalculates once the server turns out to ignore the criteria', async () => {
+  mocks.route.mockResolvedValue(line)
+  mocks.verifyProfileParams.mockResolvedValueOnce(false)
+  const { usePlanner } = await import('../src/state/store')
+  usePlanner.getState().setWaypoints(points)
+  await vi.advanceTimersByTimeAsync(400)
+  // The first answer was calculated with default criteria, so it cannot stand.
+  expect(mocks.route).toHaveBeenCalledTimes(2)
+  expect(usePlanner.getState()).toMatchObject({ degradedProfileParams: true, routing: false, route: line })
+})
+
+it('sends a loop heading again on recalculation, until its points are edited', async () => {
+  mocks.route.mockResolvedValue(line)
+  const { usePlanner } = await import('../src/state/store')
+  const heading = () => (mocks.route.mock.lastCall![0] as RouteRequest).heading
+  usePlanner.setState({ savedRoutes: [{ id: 's', name: 'Loop', savedAt: 1, waypoints: points, criteria: usePlanner.getState().criteria, heading: 30 }] })
+  usePlanner.getState().loadSaved('s')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(heading()).toBe(30)
+  usePlanner.getState().setCriteria({ curviness: 10 })
+  await vi.advanceTimersByTimeAsync(400)
+  expect(heading()).toBe(30)
+  usePlanner.getState().addWaypoint(24.5, 56.9)
+  await vi.advanceTimersByTimeAsync(400)
+  expect(heading()).toBeUndefined()
+})
+
+it('is ready to export only while the route matches the plan', async () => {
+  mocks.route.mockResolvedValue(line)
+  const { usePlanner } = await import('../src/state/store')
+  const { isRouteReady } = await import('../src/state/routeReady')
+  const ready = () => isRouteReady(usePlanner.getState())
+  usePlanner.getState().setWaypoints(points)
+  expect(ready()).toBe(false)
+  await vi.advanceTimersByTimeAsync(400)
+  expect(ready()).toBe(true)
+  usePlanner.getState().moveWaypoint('end', 24.4, 56.8)
+  expect(ready()).toBe(false)
+  mocks.route.mockRejectedValue(new Error('offline'))
+  await vi.advanceTimersByTimeAsync(400)
+  expect(usePlanner.getState().error).toBeTruthy()
+  expect(ready()).toBe(false)
+})

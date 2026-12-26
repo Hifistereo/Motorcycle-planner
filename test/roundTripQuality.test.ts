@@ -5,8 +5,8 @@ import { destination, lineLength } from '../src/analysis/geo'
 import type { RoutingProvider, RouteRequest } from '../src/routing/provider'
 import { RoutingError } from '../src/routing/provider'
 import type { Position, RouteResult } from '../src/types'
+import { parseBRouterGeoJson } from '../src/routing/brouter/parse'
 import { encodeState, decodeState } from '../src/state/urlCodec'
-import { DEFAULT_ROUND_TRIP_OPTIONS } from '../src/generate/options'
 const start = { lon: 24, lat: 57 }
 const request = { start, criteria: DEFAULT_CRITERIA, targetDistanceM: 100_000, direction: 'any' as const }
 const origin: Position = [24, 57]
@@ -70,7 +70,7 @@ it('cancels immediately after a progressive result is accepted', async () => {
 })
 it('round-trips settings through links and defaults old links to disabled', () => {
   const points = [{ id: 'a', ...start }, { id: 'b', lon: 24.2, lat: 57.1 }]
-  expect(decodeState(encodeState(points, DEFAULT_CRITERIA))!.roundTripOptions).toEqual(DEFAULT_ROUND_TRIP_OPTIONS)
+  expect(decodeState(encodeState(points, DEFAULT_CRITERIA))!.roundTripOptions).toEqual({ allowOutAndBack: false, maxOutAndBackM: 10_000 })
   const options = { allowOutAndBack: true, maxOutAndBackM: 12345 }
   expect(decodeState(encodeState(points, DEFAULT_CRITERIA, options))!.roundTripOptions).toEqual(options)
 })
@@ -92,4 +92,24 @@ it('ranks an on-target candidate ahead of an otherwise equivalent longer one', a
     distance: ++calls === 1 ? 150_000 : 100_000, segments: [],
   })), request)
   expect(results[0]!.distanceDeviation).toBe(0)
+})
+it('skips a malformed answer instead of abandoning the search', async () => {
+  let calls = 0
+  const results = await generateRoundTrip(provider(async () => {
+    if (++calls === 1) return parseBRouterGeoJson({ features: [{ geometry: { coordinates: [[24, 57]] } }] })
+    return loop(false)
+  }), request)
+  expect(results).toHaveLength(1)
+})
+it('exposes the departure heading each candidate was routed with', async () => {
+  const sent: number[] = []
+  const results = await generateRoundTrip(provider(async (req) => { sent.push(req.heading!); return loop(false) }), request)
+  expect(sent).toContain(results[0]!.heading)
+})
+it('never offers a loop of less than half or more than one and a half times the target', async () => {
+  const offered: number[] = []
+  await expect(generateRoundTrip(provider(async (req) => ({
+    coordinates: req.waypoints.map((p) => [p.lon, p.lat] as Position), distance: 5_000, segments: [],
+  })), { ...request, onResults: (all) => offered.push(all.length) })).rejects.toThrow('far from the target distance')
+  expect(offered.every((n) => n === 0)).toBe(true)
 })

@@ -14,14 +14,23 @@ export interface Backtracking {
   intervals: RouteInterval[]
   sections: Backtrack[]
   totalM: number
+  /** Part of `totalM` that is only the way out of, and back to, the start. */
+  startAccessM: number
   longestBranchM: number
 }
 
+/** Leaving town on the street you return by is not a flaw in the loop. */
+export const START_ACCESS_M = 1500
+
+/** The out-and-back distance that is held against the rider's limit. */
+export const countedOutAndBack = (b: Backtracking) => Math.max(0, b.totalM - b.startAccessM)
+
 export function detectBacktracking(coords: Position[]): Backtracking {
   const sections: Backtrack[] = []
-  if (coords.length < 3) return { intervals: [], sections, totalM: 0, longestBranchM: 0 }
-  const collect = (line: Position[], matches: Map<number, number>, minimum: number) => {
-    const cum = cumulativeDistances(line)
+  if (coords.length < 3) return { intervals: [], sections, totalM: 0, startAccessM: 0, longestBranchM: 0 }
+  const lengths = cumulativeDistances(coords)
+  const length = lengths[lengths.length - 1]!
+  const collect = (line: Position[], cum: number[], matches: Map<number, number>, minimum: number) => {
     const entries = [...matches].sort((a, b) => a[0] - b[0])
     let first = 0
     const flush = (end: number) => {
@@ -56,7 +65,7 @@ export function detectBacktracking(coords: Position[]): Backtracking {
     for (const j of edges.get(`${b}|${a}`) ?? []) if (!exact.has(j)) exact.set(j, i)
     const bucket = edges.get(`${a}|${b}`) ?? []; bucket.push(i); edges.set(`${a}|${b}`, bucket)
   }
-  collect(coords, exact, 25)
+  collect(coords, lengths, exact, 25)
 
   // Spatially indexed, direction-aware matching of differently digitised passes.
   const line = resample(coords, 20)
@@ -82,15 +91,30 @@ export function detectBacktracking(coords: Position[]): Backtracking {
     }
     if (match >= 0) approximate.set(i, match)
   }
-  collect(line, approximate, 100)
-  const intervals: RouteInterval[] = []
-  for (const part of sections.flatMap((s) => [s.outbound, s.inbound]).sort((a, b) => a.fromM - b.fromM)) {
-    const last = intervals[intervals.length - 1]
+  // Samples sit at known distances along the original line. Re-measuring the
+  // sampled line instead cuts every corner, drifting by hundreds of metres on a
+  // long route and counting one section twice.
+  collect(line, line.map((_, i) => Math.min(i * 20, length)), approximate, 100)
+  const intervals = merge(sections.flatMap((s) => [s.outbound, s.inbound]))
+  const access = merge(sections.filter((s) => s.outbound.fromM < START_ACCESS_M && s.inbound.toM > length - START_ACCESS_M)
+    .flatMap((s) => [
+      { fromM: s.outbound.fromM, toM: Math.min(s.outbound.toM, START_ACCESS_M) },
+      { fromM: Math.max(s.inbound.fromM, length - START_ACCESS_M), toM: s.inbound.toM },
+    ]))
+  return { intervals, sections, totalM: total(intervals), startAccessM: total(access),
+    longestBranchM: sections.reduce((n, s) => Math.max(n, s.outbound.toM - s.outbound.fromM), 0) }
+}
+
+const total = (intervals: RouteInterval[]) => intervals.reduce((n, i) => n + i.toM - i.fromM, 0)
+
+function merge(parts: RouteInterval[]): RouteInterval[] {
+  const out: RouteInterval[] = []
+  for (const part of [...parts].sort((a, b) => a.fromM - b.fromM)) {
+    const last = out[out.length - 1]
     if (last && part.fromM <= last.toM + 0.01) last.toM = Math.max(last.toM, part.toM)
-    else intervals.push({ ...part })
+    else out.push({ ...part })
   }
-  return { intervals, sections, totalM: intervals.reduce((n, i) => n + i.toM - i.fromM, 0),
-    longestBranchM: Math.max(0, ...sections.map((s) => s.outbound.toM - s.outbound.fromM)) }
+  return out
 }
 
 /** Fraction of the shorter line close to the other, independent of direction. */

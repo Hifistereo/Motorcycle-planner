@@ -122,15 +122,31 @@ assign onewaypenalty
 assign ispaved = or surface=paved or surface=asphalt
                  or surface=concrete surface=paving_stones
 
-assign isunpaved = or surface=unpaved or surface=gravel or surface=fine_gravel
+# A track without a surface tag is treated as unpaved, exactly as the route
+# analysis does. Left out of this list it cost 1.5 while a sealed primary road
+# cost 2.3, so "paved only" routes were sent down farm tracks.
+assign isunpaved = or ( and highway=track surface= )
+                   or surface=unpaved or surface=gravel or surface=fine_gravel
                    or surface=compacted or surface=dirt or surface=earth
                    or surface=ground or surface=sand or surface=mud
-                   or surface=grass surface=pebblestone
+                   or surface=grass or surface=grass_paver or surface=clay
+                   or surface=rock or surface=stone surface=pebblestone
+
+# An untagged surface is unknown, not paved. The smaller the road, the likelier
+# it turns out to be gravel, so a rider asking for sealed roads pays a modest
+# premium for the uncertainty. It fades out as unpaved becomes welcome.
+assign unknownrisk
+       switch not surface= 0
+       switch smoothness=excellent|good 0
+       switch highway=unclassified|residential|living_street|service|road 0.5
+       switch highway=tertiary|tertiary_link 0.15
+       0
 
 assign surfacecost
        switch isunpaved  max 1.0 add 1.0 multiply 9.0 sub 1.0 up
        switch ispaved    add 1.0 paved_penalty
-                         add 1.0 multiply 0.5 paved_penalty
+                         multiply add 1.0 multiply 0.5 paved_penalty
+                                  add 1.0 multiply unknownrisk sub 1.0 up
 
 # Roughness beyond what the rider signed up for gets progressively dearer.
 assign roughness

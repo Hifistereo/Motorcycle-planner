@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { FeatureCollection } from 'geojson'
 import maplibregl, { type LngLatLike, type MapMouseEvent } from 'maplibre-gl'
 import { usePlanner } from '../state/store'
 import { legIndexAt } from './legIndex'
@@ -8,6 +9,12 @@ import { intervalLines } from '../generate/backtracking'
 const DEFAULT_STYLE = 'https://tiles.openfreemap.org/styles/liberty'
 const ROUTE_SOURCE = 'planned-route'
 const CANDIDATE_SOURCE = 'candidate-routes'
+/** A press that moves less than this is a click, not a drag. */
+const DRAG_THRESHOLD_PX = 4
+
+/** Marker events bubble to the map, which would treat them as clicks on the ground. */
+const onMarker = (e: MapMouseEvent) =>
+  e.originalEvent.target instanceof Element && !!e.originalEvent.target.closest('.maplibregl-marker')
 
 export function MapView() {
   const [mapLoaded, setMapLoaded] = useState(false)
@@ -83,6 +90,7 @@ export function MapView() {
     })
 
     instance.on('click', (e: MapMouseEvent) => {
+      if (onMarker(e)) return
       // Clicks that land on the route start a drag instead of adding a point.
       const onLine = instance.getLayer('route-line')
         ? instance.queryRenderedFeatures(e.point, { layers: ['route-line'] }) : []
@@ -96,7 +104,7 @@ export function MapView() {
      */
     function beginLineDrag(e: MapMouseEvent) {
       const route = store.current.route
-      if (!route) return
+      if (!route || onMarker(e)) return
       e.preventDefault()
 
       const grab: Position = [e.lngLat.lng, e.lngLat.lat]
@@ -110,6 +118,7 @@ export function MapView() {
         instance.off('mousemove', onMove)
         instance.off('mouseup', onUp)
         ghost.remove()
+        if (up.point.dist(e.point) < DRAG_THRESHOLD_PX) return
         store.current.insertWaypoint(leg, up.lngLat.lng, up.lngLat.lat)
       }
       instance.on('mousemove', onMove)
@@ -137,6 +146,13 @@ export function MapView() {
       seen.add(w.id)
       const colour = i === 0 ? '#2a9d8f' : i === waypoints.length - 1 ? '#e63946' : '#457b9d'
       let marker = live.get(w.id)
+      // Colour shows the point's role, which changes as points are added or
+      // reordered. MapLibre cannot recolour a marker, so it gets a new one.
+      if (marker && marker.getElement().dataset['colour'] !== colour) {
+        marker.remove()
+        live.delete(w.id)
+        marker = undefined
+      }
       if (!marker) {
         marker = new maplibregl.Marker({ color: colour, draggable: true })
           .setLngLat([w.lon, w.lat])
@@ -149,11 +165,12 @@ export function MapView() {
           ev.preventDefault()
           usePlanner.getState().removeWaypoint(w.id)
         })
-        marker.getElement().title = `${w.name ?? 'Waypoint'} — drag to move, right-click to remove`
+        marker.getElement().dataset['colour'] = colour
         live.set(w.id, marker)
       } else {
         marker.setLngLat([w.lon, w.lat])
       }
+      marker.getElement().title = `${w.name ?? 'Waypoint'} — drag to move, right-click to remove`
     })
 
     for (const [id, marker] of live) {
@@ -230,4 +247,4 @@ function fitTo(instance: maplibregl.Map, coords: Position[]) {
 }
 
 const emptyCollection = () =>
-  ({ type: 'FeatureCollection', features: [] }) as GeoJSON.FeatureCollection
+  ({ type: 'FeatureCollection', features: [] }) as FeatureCollection

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { usePlanner } from '../state/store'
 import type { Direction } from '../types'
 import { DIFFICULTY_LABELS } from '../criteria/schema'
+import { describeSurface, unpavedRatio } from '../analysis/waytags'
 import { km } from './format'
 
 const DIRECTIONS: Direction[] = ['any', 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
@@ -13,6 +14,7 @@ export function GeneratePanel() {
   const generate = usePlanner((s) => s.generate)
   const accept = usePlanner((s) => s.acceptCandidate)
   const dismiss = usePlanner((s) => s.dismissCandidates)
+  const unpavedWanted = usePlanner((s) => s.criteria.unpaved)
   const hasStart = usePlanner((s) => s.waypoints.length > 0)
   const options = usePlanner((s) => s.roundTripOptions)
   const setOptions = usePlanner((s) => s.setRoundTripOptions)
@@ -56,7 +58,7 @@ export function GeneratePanel() {
         <span className="field__label">Maximum total out-and-back distance (km)</span>
         <input type="number" min={0} max={targetKm} step={0.1} value={options.maxOutAndBackM / 1000}
           onChange={(e) => setOptions({ maxOutAndBackM: Math.min(targetKm * 1000, Math.max(0, Number(e.target.value) * 1000)) })} />
-        <span className="hint">Both directions count, including access near the start: 4.5 km out + 4.5 km back = 9 km.</span>
+        <span className="hint">Both directions count: 2.5 km out + 2.5 km back = 5 km. Roads shared within 1.5 km of the start are not counted.</span>
       </label>}
       <button
         type="button"
@@ -97,7 +99,11 @@ export function GeneratePanel() {
                     {DIFFICULTY_LABELS[c.analysis.difficulty.level]} ·{' '}
                     {km(c.backtracking.totalM)} out-and-back (estimated) ·{' '}
                     {c.distanceDeviation >= 0 ? '+' : ''}{Math.round(c.distanceDeviation * 100)}% from target
+                    {describeSurface(c.analysis.tags) && ` · ${describeSurface(c.analysis.tags)}`}
                   </span>
+                  {unpavedRatio(c.analysis.tags) * 100 > unpavedWanted + 10 && (
+                    <span className="warn">More unpaved road than you asked for</span>
+                  )}
                   {Math.abs(c.distanceDeviation) > 0.15 && <span className="warn">Outside ±15% of target distance</span>}
                 </div>
                 <button type="button" disabled={!c.withinOutAndBackLimit} onClick={() => accept(c.id)}>

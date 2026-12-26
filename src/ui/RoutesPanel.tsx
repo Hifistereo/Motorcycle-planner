@@ -1,13 +1,17 @@
 import { useRef, useState } from 'react'
 import { usePlanner } from '../state/store'
+import { isRouteReady } from '../state/routeReady'
+import { downloadFile } from '../io/download'
 import { routeToGpx, parseGpx } from '../io/gpx'
 import { routeToGeoJson } from '../io/geojson'
-import { km } from './format'
+import { km, slug } from './format'
 
 export function RoutesPanel() {
   const [name, setName] = useState('')
   const [copied, setCopied] = useState(false)
   const [importError, setImportError] = useState<string>()
+  const [importNote, setImportNote] = useState<string>()
+  const [unsaved, setUnsaved] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
 
   const waypoints = usePlanner((s) => s.waypoints)
@@ -20,22 +24,18 @@ export function RoutesPanel() {
   const shareUrl = usePlanner((s) => s.shareUrl)
 
   const canSave = waypoints.length >= 2
-
-  const download = (filename: string, body: string, type: string) => {
-    const url = URL.createObjectURL(new Blob([body], { type }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    a.click()
-    URL.revokeObjectURL(url)
-  }
+  const canExport = usePlanner(isRouteReady)
 
   const onImport = async (file: File) => {
     setImportError(undefined)
+    setImportNote(undefined)
     try {
       const parsed = parseGpx(await file.text())
       setWaypoints(parsed.waypoints)
       setName(parsed.name)
+      if (parsed.reducedFrom) {
+        setImportNote(`The file lists ${parsed.reducedFrom} route points. ${parsed.waypoints.length} evenly spaced ones were kept, so check the route.`)
+      }
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Could not read that file')
     }
@@ -52,7 +52,7 @@ export function RoutesPanel() {
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        <button type="button" disabled={!canSave} onClick={() => saveCurrent(name)}>
+        <button type="button" disabled={!canSave} onClick={() => setUnsaved(!saveCurrent(name))}>
           Save
         </button>
       </div>
@@ -60,10 +60,10 @@ export function RoutesPanel() {
       <div className="row">
         <button
           type="button"
-          disabled={!canSave}
+          disabled={!canExport}
           onClick={() =>
-            download(
-              `${(name || 'route').replace(/\W+/g, '-')}.gpx`,
+            downloadFile(
+              `${slug(name)}.gpx`,
               routeToGpx(name || 'Route', waypoints, route),
               'application/gpx+xml',
             )
@@ -73,10 +73,10 @@ export function RoutesPanel() {
         </button>
         <button
           type="button"
-          disabled={!canSave}
+          disabled={!canExport}
           onClick={() =>
-            download(
-              `${(name || 'route').replace(/\W+/g, '-')}.geojson`,
+            downloadFile(
+              `${slug(name)}.geojson`,
               JSON.stringify(routeToGeoJson(name || 'Route', waypoints, route), null, 2),
               'application/geo+json',
             )
@@ -100,6 +100,13 @@ export function RoutesPanel() {
         />
       </div>
 
+      {canSave && !canExport && <p className="hint">Export is available once the route is calculated.</p>}
+      {unsaved && (
+        <p className="warn">
+          This browser would not store the route, so it will be gone after a reload. Export it to keep it.
+        </p>
+      )}
+
       <button
         type="button"
         className="link"
@@ -117,6 +124,7 @@ export function RoutesPanel() {
       </button>
 
       {importError && <p className="warn">{importError}</p>}
+      {importNote && <p className="hint">{importNote}</p>}
 
       {saved.length > 0 && (
         <ul className="saved">
