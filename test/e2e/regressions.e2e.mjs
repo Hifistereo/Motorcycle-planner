@@ -13,6 +13,8 @@ const PORT = 4174
 const BASE = `http://localhost:${PORT}/`
 const STYLE = { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#12333f' } }] }
 
+const MESSAGES_HEADER = ['Longitude','Latitude','Elevation','Distance','CostPerKm','ElevCost','TurnCost','NodeCost','InitialCost','WayTags','NodeTags','Time','Energy']
+
 const preview = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--port', String(PORT), '--strictPort'], { stdio: 'ignore' })
 let browser
 
@@ -26,7 +28,8 @@ function answer(url, state) {
   const metres = line.slice(1).reduce((n, b, i) => n + Math.hypot((b[0] - line[i][0]) * 75000, (b[1] - line[i][1]) * 111320), 0)
   const speed = Number(url.searchParams.get('profile:maxSpeed') ?? 80)
   return { json: { type: 'FeatureCollection', features: [{ geometry: { type: 'LineString', coordinates: line },
-    properties: { 'track-length': String(Math.round(metres)), 'total-time': String(Math.round(metres / speed * 3.6)) } }] } }
+    properties: { 'track-length': String(Math.round(metres)), 'total-time': String(Math.round(metres / speed * 3.6)),
+      messages: [MESSAGES_HEADER, MESSAGES_HEADER.map((column) => ({ Distance: String(Math.round(metres)), WayTags: 'highway=secondary surface=gravel' }[column] ?? '0'))] } }] } }
 }
 
 async function open(hash = '', init) {
@@ -142,6 +145,8 @@ const cases = {
     await page.waitForSelector('.candidates li')
     await page.getByRole('button', { name: /^Generate round trip$/ }).waitFor()
     assert.ok(await exportGpx.isDisabled(), 'while candidates are unselected')
+    // Curvy asks for no unpaved road and the stub is all gravel.
+    assert.match(await page.locator('.candidates li').first().textContent(), /100% unpaved.*More unpaved road than you asked for/)
     await page.locator('.candidates li button').first().click()
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     const before = state.gets.length

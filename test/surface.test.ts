@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { describeSurface } from '../src/analysis/waytags'
 import { analyseRoute, unknownSurfaceRatio, unpavedRatio, wayTagBreakdown } from '../src/analysis'
 import { PRESETS } from '../src/criteria/presets'
 import { scoreCandidate } from '../src/generate/score'
@@ -58,6 +59,8 @@ describe('reporting surfaces', () => {
     const tags = wayTagBreakdown(segments)
     expect(unpavedRatio(tags)).toBeCloseTo(0.05)
     expect(unknownSurfaceRatio(tags)).toBeCloseTo(0.95)
+    expect(describeSurface(tags)).toBe('5% unpaved · 95% unknown surface')
+    expect(describeSurface(wayTagBreakdown([]))).toBeUndefined()
   })
 
   it('does not describe a route of unknown surface as sealed', () => {

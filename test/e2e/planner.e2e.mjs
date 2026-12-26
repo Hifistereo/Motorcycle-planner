@@ -190,6 +190,10 @@ await page.getByRole('button', { name: /Generate round trip/ }).click()
 await page.waitForSelector('.candidates li', { timeout: 30000 })
 await page.waitForTimeout(400)
 assert.ok(await page.locator('.candidates li').count() > 0)
+// Adventure asked for unpaved roads, so the 14% is stated without a warning.
+const suggestion = await page.locator('.candidates li').first().textContent()
+assert.match(suggestion, /14% unpaved/)
+assert.doesNotMatch(suggestion, /More unpaved road/)
 console.log('generation:', {
   candidates: await page.locator('.candidates li').count(),
   summaries: await page.locator('.candidates__body strong').allTextContents(),

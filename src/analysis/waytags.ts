@@ -154,6 +154,14 @@ function trackGradeOf(tracktype: string | undefined): number {
   return m ? Number(m[1]) : 0
 }
 
+/** "28% unpaved · 38% unknown", or undefined when the server sent no tags. */
+export function describeSurface(b: WayTagBreakdown): string | undefined {
+  if (!b.available) return undefined
+  const pct = (ratio: number) => `${Math.round(ratio * 100)}%`
+  const unknown = unknownSurfaceRatio(b)
+  return `${pct(unpavedRatio(b))} unpaved${unknown >= 0.005 ? ` · ${pct(unknown)} unknown surface` : ''}`
+}
+
 /**
  * Share of the whole tagged route known to be unpaved, 0..1. Roads without
  * surface data count towards the length but not as unpaved, so read this
