@@ -1,0 +1,51 @@
+name: Mobile browser tests
+
+# Emulated phones in Chromium and WebKit, not physical devices. A check that a
+# browser cannot run is reported as UNVERIFIED, never as passed; if the map
+# cannot be drawn at all, the job fails.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mobile:
+    name: ${{ matrix.browser }} at ${{ matrix.base }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+        base: ['/', '/Motorcycle-planner/']
+    env:
+      VITE_BASE: ${{ matrix.base }}
+      E2E_BROWSER: ${{ matrix.browser }}
+      E2E_SHOTS: test-results/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: node test/e2e/mobile.e2e.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.browser }}-${{ strategy.job-index }}
+          path: test-results/mobile
+
+  # Always skipped, so the gap stays visible in the list of checks.
+  webkit-multitouch:
+    name: UNVERIFIED - pan and pinch in WebKit (needs a real iPhone)
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: exit 1

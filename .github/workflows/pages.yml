@@ -1,23 +1,26 @@
 name: Deploy to GitHub Pages
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
+    # A manual run can be started from any branch, so the trigger is not enough.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      # Pages serves the site from /<repo>/, not from the domain root. Set for
+      # the whole job so the build, the preview and the tests agree on it.
+      VITE_BASE: /${{ github.event.repository.name }}/
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,13 +28,29 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test
       - run: npm run build
-        env:
-          # Pages serves the site from /<repo>/, not from the domain root.
-          VITE_BASE: /${{ github.event.repository.name }}/
-      - uses: actions/configure-pages@v5
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+      - run: node test/e2e/mobile.e2e.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+
+  # Publishes exactly the files tested above. If anything there fails, this is
+  # skipped and the previous version stays online.
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
       - id: deployment
         uses: actions/deploy-pages@v4
