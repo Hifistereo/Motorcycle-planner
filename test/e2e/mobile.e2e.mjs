@@ -40,8 +40,8 @@ const check = (name, needs, fn) => checks.push({ name, needs, fn })
 async function run({ name, needs, fn }) {
   if (needs) return { status: 'UNVERIFIED', name, detail: needs }
   try {
-    await fn()
-    return { status: 'PASS', name }
+    // A check may return a note to print beside its result.
+    return { status: 'PASS', name, detail: await fn() }
   } catch (err) {
     return { status: 'FAIL', name, detail: err.message.split('\n').slice(0, 4).join(' ') }
   }
@@ -99,17 +99,19 @@ const browser = await launcher.launch(
 async function open(viewport, touch = true) {
   const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: 2 })
   const page = await context.newPage()
-  const seen = { assets: [], workers: [], errors: [], routes: 0 }
+  const seen = { assets: [], workers: [], errors: [], blobs: 0 }
   page.on('worker', (w) => seen.workers.push(w.url()))
   page.on('pageerror', (e) => seen.errors.push(e.message))
   page.on('response', (r) => {
     const url = new URL(r.url())
-    if (url.origin === new URL(BASE).origin) seen.assets.push({ path: url.pathname, status: r.status() })
+    // MapLibre builds its worker in memory. WebKit reports that blob: URL as a
+    // response, and its origin is ours, but it is not a file we serve.
+    if (url.protocol === 'blob:') seen.blobs++
+    else if (url.origin === new URL(BASE).origin) seen.assets.push({ path: url.pathname, status: r.status() })
   })
   await page.route('**/styles/liberty*', (r) => r.fulfill({ json: STYLE }))
   await page.route('**/brouter**', (r) => {
     if (r.request().method() === 'POST') return r.fulfill({ json: { profileid: 'custom_mobile' } })
-    seen.routes++
     return r.fulfill({ json: routeBody(r.request().url()) })
   })
   await page.goto(BASE, { waitUntil: 'load' })
@@ -262,9 +264,11 @@ try {
       assert.equal(new URL(icon, BASE).pathname, `${BASE_PATH}favicon.svg`)
       const res = await page.request.get(new URL(icon, BASE).href)
       assert.match(res.headers()['content-type'], /svg/)
+      await page.waitForTimeout(1000) // late requests count too
       const bad = seen.assets.filter((a) => a.status >= 400 || !a.path.startsWith(BASE_PATH))
-      assert.deepEqual(bad, [])
+      assert.equal(bad.length, 0, `not served correctly: ${bad.map((a) => `${a.status} ${a.path}`).join(', ')}`)
       for (const kind of [/\.js$/, /\.css$/]) assert.ok(seen.assets.some((a) => kind.test(a.path)), `${kind} was loaded`)
+      return `${seen.assets.length} files checked, ${seen.blobs} in-memory blob URLs ignored`
     } finally { await context.close() }
   })
 
