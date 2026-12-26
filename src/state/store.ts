@@ -167,11 +167,17 @@ export const usePlanner = create<PlannerState>((set, get) => {
       // otherwise look like a working app that never changes its answer.
       if (!probed) {
         probed = true
-        const supported = await provider.verifyProfileParams({ waypoints, criteria })
+        // Requests go out one at a time. Unless this one is cancelled with the
+        // route, a loop search waits behind it, and the check is due again.
+        const supported = await provider.verifyProfileParams({ waypoints, criteria, signal: controller.signal })
+        if (controller.signal.aborted) {
+          probed = false
+          return
+        }
         if (!supported) {
           set({ degradedProfileParams: true })
           // The route on screen was calculated without the rider's criteria.
-          if (!controller.signal.aborted) void runRoute()
+          void runRoute()
         }
       }
     } catch (err) {
@@ -196,6 +202,10 @@ export const usePlanner = create<PlannerState>((set, get) => {
     set({ waypoints: renameSequentially(waypoints), routeHeading: heading, insertAt: undefined })
     scheduleRoute()
     keepPlan()
+    // The first request of a visit sends the server the routing profile. Doing
+    // that while the rider places the next stop takes it out of their wait. If
+    // it fails, the first route tries again and reports it.
+    if (waypoints.length === 1) provider.capabilities().catch(() => undefined)
   }
 
   const currentPlan = (): Plan => {

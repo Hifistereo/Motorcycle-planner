@@ -2,10 +2,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RouteRequest } from '../src/routing/provider'
 import type { RouteResult } from '../src/types'
 
-const mocks = vi.hoisted(() => ({ route: vi.fn(), verifyProfileParams: vi.fn(async () => true) }))
+const mocks = vi.hoisted(() => ({ route: vi.fn(), verifyProfileParams: vi.fn(async (_req: RouteRequest) => true), capabilities: vi.fn(async () => ({})) }))
 vi.mock('../src/routing/brouter/client', () => ({ BRouterClient: class {
   route = mocks.route
   verifyProfileParams = mocks.verifyProfileParams
+  capabilities = mocks.capabilities
 } }))
 beforeEach(() => { vi.resetModules(); vi.useFakeTimers(); mocks.route.mockReset() })
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
@@ -103,4 +104,35 @@ it('is ready to export only while the route matches the plan', async () => {
   await vi.advanceTimersByTimeAsync(400)
   expect(usePlanner.getState().error).toBeTruthy()
   expect(ready()).toBe(false)
+})
+
+it('a loop search stops the server check instead of queueing behind it, and the check runs later', async () => {
+  mocks.route.mockResolvedValue(line)
+  mocks.verifyProfileParams.mockClear()
+  mocks.verifyProfileParams.mockImplementationOnce((req) => new Promise((resolve) => {
+    req.signal?.addEventListener('abort', () => resolve(true))
+  }))
+  const { usePlanner } = await import('../src/state/store')
+  usePlanner.getState().setWaypoints(points)
+  await vi.advanceTimersByTimeAsync(400)
+  const { signal } = mocks.verifyProfileParams.mock.calls[0]![0]
+  expect(signal?.aborted).toBe(false)
+  mocks.route.mockImplementation(() => new Promise(() => {}))
+  void usePlanner.getState().generate({ targetDistanceM: 100000, direction: 'any' })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(signal?.aborted).toBe(true)
+  mocks.route.mockResolvedValue(line)
+  usePlanner.getState().moveWaypoint('end', 24.5, 56.8)
+  await vi.advanceTimersByTimeAsync(400)
+  expect(mocks.verifyProfileParams).toHaveBeenCalledTimes(2)
+})
+
+it('gets the server ready on the first tap, and shrugs if that fails', async () => {
+  mocks.capabilities.mockClear()
+  mocks.capabilities.mockRejectedValueOnce(new Error('refused'))
+  const { usePlanner } = await import('../src/state/store')
+  usePlanner.getState().addWaypoint(24.1, 56.9)
+  await vi.advanceTimersByTimeAsync(400)
+  expect(mocks.capabilities).toHaveBeenCalledTimes(1)
+  expect(usePlanner.getState().error).toBeUndefined()
 })

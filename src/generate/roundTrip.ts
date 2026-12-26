@@ -106,7 +106,7 @@ export async function generateRoundTrip(provider: RoutingProvider, req: RoundTri
   const evaluator = createEvaluator(req.signal)
   const seeds = buildSeeds({ ...req, candidateCount: 8 })
   const candidates: ScoredSeed[] = []
-  let results: RoundTripCandidate[] = [], attempts = 0, serviceError: Error | undefined
+  let results: RoundTripCandidate[] = [], attempts = 0, dropped = 0, serviceError: Error | undefined
   let phase: GenerationPhase = 'searching'
   const checkAbort = () => { if (req.signal?.aborted) throw new RoutingError('Generation cancelled', 'aborted') }
   const publish = async () => {
@@ -138,7 +138,7 @@ export async function generateRoundTrip(provider: RoutingProvider, req: RoundTri
     } catch (err) {
       checkAbort()
       if (!(err instanceof RoutingError) || err.kind === 'aborted' || err.kind === 'profile') throw err
-      if (err.kind !== 'no-route') serviceError = err
+      if (err.kind !== 'no-route') { serviceError = err; dropped++ }
       return undefined
     } finally {
       // Providers without HTTP budget support still obey the attempt cap.
@@ -193,6 +193,10 @@ export async function generateRoundTrip(provider: RoutingProvider, req: RoundTri
     checkAbort()
     if (!results.length) {
       if (candidates.length) {
+        // Advice to change the plan would be wrong when the server cut the search short.
+        if (dropped > 1) {
+          throw new RoutingError(`The routing server is busy and dropped ${dropped} of ${attempts} requests, so no suitable loop was found. Try again in a few minutes.`, 'server')
+        }
         if (candidates.some((c) => c.withinOutAndBackLimit)) {
           throw new RoutingError('The loops found here are far from the target distance. Change the distance, direction or start point.', 'no-route')
         }
