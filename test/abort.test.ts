@@ -76,6 +76,17 @@ describe('BRouterClient on a browser without AbortSignal.any or timeout', () => 
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('gives up on a profile upload whose answer never finishes', async () => {
+    const stalling = async (_: unknown, init?: RequestInit) => new Response(new ReadableStream({
+      start(body) { init!.signal!.addEventListener('abort', () => body.error(new DOMException('Aborted', 'AbortError'))) },
+    }))
+    const client = new BRouterClient({ fetchImpl: stalling as typeof fetch, minRequestGapMs: 0 })
+    let failure: unknown
+    client.route({ waypoints, criteria: DEFAULT_CRITERIA }).catch((err: unknown) => { failure = err })
+    await vi.advanceTimersByTimeAsync(30_100)
+    expect(failure).toMatchObject({ kind: 'profile' })
+  })
+
   it('tells a timeout from a cancellation', async () => {
     const client = new BRouterClient({ fetchImpl: hanging as typeof fetch, minRequestGapMs: 0 })
     const slow = client.route({ waypoints, criteria: DEFAULT_CRITERIA, signal: new AbortController().signal })

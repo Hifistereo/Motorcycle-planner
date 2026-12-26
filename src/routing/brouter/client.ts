@@ -191,17 +191,19 @@ export class BRouterClient implements RoutingProvider {
   }
 
   private async uploadProfile(text: string): Promise<string> {
-    let res: Response
+    let res: { ok: boolean; status: number; text: string }
     try {
       res = await this.enqueue(async () => {
         const request = requestSignal(undefined, REQUEST_TIMEOUT_MS)
         try {
-          return await this.doFetch(`${this.baseUrl}/profile`, {
+          const answer = await this.doFetch(`${this.baseUrl}/profile`, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
             body: text,
             signal: request.signal,
           })
+          // Read before the time limit is lifted: an answer can stall halfway.
+          return { ok: answer.ok, status: answer.status, text: await answer.text() }
         } finally { request.dispose() }
       })
     } catch {
@@ -211,7 +213,7 @@ export class BRouterClient implements RoutingProvider {
     if (!res.ok) {
       throw new RoutingError(`Profile upload failed (HTTP ${res.status})`, 'profile')
     }
-    const body = (await res.json()) as { profileid?: string; error?: string }
+    const body = JSON.parse(res.text) as { profileid?: string; error?: string }
     if (body.error) throw new RoutingError(body.error, 'profile')
     if (!body.profileid) throw new RoutingError('Profile upload returned no id', 'profile')
     this.profileUploadedAt = Date.now()
