@@ -101,6 +101,8 @@ function parseProgress(value: unknown): RideProgress | undefined {
     onRoute: p.onRoute === true, started: p.started === true, paused: p.paused === true,
     visited: counts(p.visited), skipped: counts(p.skipped),
     riddenM: isCount(p.riddenM) ? p.riddenM : 0, elapsedMs: isCount(p.elapsedMs) ? p.elapsedMs : 0,
+    ...(p.toStart === true ? { toStart: true } : {}), ...(isCount(p.besideM) ? { besideM: p.besideM } : {}),
+    ...(isCount(p.nearestStartM) ? { nearestStartM: p.nearestStartM } : {}),
   }
 }
 

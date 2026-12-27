@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import maplibregl, { type GeoJSONSource, type LngLatLike, type StyleSpecification } from 'maplibre-gl'
+import { haversine } from '../../analysis/geo'
 import { DAY_STYLE, NIGHT_STYLE } from '../../map/style'
-import { steadyZoom, zoomFor } from '../../navigation/camera'
+import { steadyZoom, zoomFor, zoomToShow } from '../../navigation/camera'
 import type { Ride, RideView } from '../../navigation/ride'
 import { sliceTrack } from '../../navigation/track'
 import { isShaping, type Position } from '../../types'
@@ -11,6 +12,8 @@ const PITCH = 45
 const AHEAD_M = 1500
 /** The ridden part grows to thousands of points, so it is not redrawn for every metre. */
 const DONE_STEP_M = 40
+/** With no turn sooner than this, seeing where the way leads is worth more than seeing the road. */
+const OVERVIEW_M = 800
 
 /** Shown until the real style has loaded, and instead of it where there is no connection. */
 const plain = (night: boolean): StyleSpecification => ({ version: 8, sources: {},
@@ -26,6 +29,7 @@ export function RideMap({ ride, view, night }: RideMapProps) {
   const container = useRef<HTMLDivElement>(null)
   const map = useRef<maplibregl.Map>()
   const rider = useRef<maplibregl.Marker>()
+  const pin = useRef<maplibregl.Marker>()
   const [unsupported, setUnsupported] = useState(false)
   /** Counts styles that are ready: each new one starts without our lines. */
   const [styled, setStyled] = useState(0)
@@ -71,6 +75,7 @@ export function RideMap({ ride, view, night }: RideMapProps) {
       instance.remove()
       map.current = undefined
       rider.current = undefined
+      pin.current = undefined
     }
     // The ride stays the same for as long as this screen is open; the style is changed below.
   }, [ride])
@@ -89,7 +94,9 @@ export function RideMap({ ride, view, night }: RideMapProps) {
     return () => controller.abort()
   }, [night, ride])
 
-  const { position, course, progressM, connector, speed, phase } = view
+  const { course, progressM, connector, speed, phase, join } = view
+  // Where the rider is drawn. What to do next is never worked out from this.
+  const position = view.shownAt ?? view.position
   useEffect(() => {
     const instance = map.current
     if (!instance || !styled) return
@@ -107,7 +114,32 @@ export function RideMap({ ride, view, night }: RideMapProps) {
     setLine(instance, 'ride-ahead', phase === 'riding' ? sliceTrack(ride.track, progressM, progressM + AHEAD_M) : [])
   }, [ride, progressM, phase, styled])
 
+  // A guess and a place that a road is known to lead to must not look alike.
+  const joinAt = join?.at
+  const joinStatus = join?.status
+  useEffect(() => {
+    const instance = map.current
+    if (!instance) return
+    if (!joinAt) {
+      pin.current?.remove()
+      pin.current = undefined
+      return
+    }
+    if (!pin.current) {
+      const element = document.createElement('div')
+      element.innerHTML = '<span></span><i></i>'
+      pin.current = new maplibregl.Marker({ element, anchor: 'bottom' }).setLngLat(lngLat(joinAt)).addTo(instance)
+    }
+    pin.current.setLngLat(lngLat(joinAt))
+    const element = pin.current.getElement()
+    element.classList.add('join')
+    element.classList.toggle('join--confirmed', joinStatus === 'confirmed')
+    element.dataset.status = joinStatus
+    element.firstElementChild!.textContent = joinStatus === 'confirmed' ? 'Join here' : 'Suggested join'
+  }, [joinAt?.[0], joinAt?.[1], joinStatus])
+
   const turnInM = view.instruction.type === 'turn' ? view.instruction.distanceM : undefined
+  const joinAwayM = joinAt && position && !((turnInM ?? Infinity) < OVERVIEW_M) ? haversine(position, joinAt) : undefined
   useEffect(() => {
     const instance = map.current
     if (!instance || !position) return
@@ -122,15 +154,17 @@ export function RideMap({ ride, view, night }: RideMapProps) {
     if (course !== undefined) rider.current.setRotation(course)
     rider.current.getElement().classList.toggle('rider--unsure', view.gps.status === 'lost' || view.gps.status === 'poor')
     if (!following || pinching.current) return
-    const height = instance.getContainer().clientHeight
+    const { clientHeight: height, clientWidth: width } = instance.getContainer()
+    const bySpeed = zoomFor(speed, turnInM)
+    const wanted = joinAwayM === undefined ? bySpeed : Math.min(bySpeed, zoomToShow(joinAwayM, position[1], width, height))
     instance.easeTo({
       center: lngLat(position), pitch: PITCH, essential: true, duration: 950, easing: (t) => t,
-      zoom: ownZoom ?? steadyZoom(instance.getZoom(), zoomFor(speed, turnInM)),
+      zoom: ownZoom ?? steadyZoom(instance.getZoom(), wanted),
       // Low on the screen: what is ahead matters, what is behind does not.
       padding: { top: height * 0.4, bottom: 0, left: 0, right: 0 },
       ...(course === undefined ? {} : { bearing: course }),
     })
-  }, [position, course, speed, following, ownZoom, turnInM, view.gps.status])
+  }, [position, course, speed, following, ownZoom, turnInM, joinAwayM, view.gps.status])
 
   if (unsupported) {
     return <p className="ride__map ride__map--none">This browser cannot draw the map. Directions still work.</p>

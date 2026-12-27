@@ -69,6 +69,11 @@
 .rider { width: 46px; height: 46px; }
 .rider svg { width: 100%; height: 100%; display: block; fill: #1769ff; stroke: #fff; stroke-width: 3; stroke-linejoin: round; }
 .rider--unsure { opacity: 0.45; }
+.join { display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
+.join span { padding: 2px 9px; border: 2px dashed #46515c; border-radius: 999px; background: #fff; color: #0b0f14; font-size: 15px; font-weight: 700; white-space: nowrap; }
+.join i { width: 22px; height: 22px; border: 4px dashed #46515c; border-radius: 50%; background: rgba(255, 255, 255, 0.55); }
+.join--confirmed span { border: 2px solid #0b3a86; background: #0b3a86; color: #fff; }
+.join--confirmed i { border: 5px solid #fff; background: #0b3a86; box-shadow: 0 0 0 3px #0b3a86; }
 
 /* --- figures and controls --- */
 
@@ -81,11 +86,14 @@
 .ride__status .is-ok { color: var(--r-ok); }
 .ride__status .is-bad { color: var(--r-bad); }
 .ride__status .is-note { background: var(--r-warn); border-color: var(--r-warn); color: #000; }
+.ride__status .is-way { background: #0b3a86; border-color: #0b3a86; color: #fff; }
 .ride__figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 10px; margin: 0; }
 .ride__figures dt { font-size: 13px; font-weight: 600; color: var(--r-muted); }
 .ride__figures dd { margin: 0; font-size: 27px; line-height: 1.15; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ride__figures small { font-size: 14px; font-weight: 700; }
 .ride__stop { margin: 4px 0 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The skip button names the stop already. */
+.ride__stop:has(+ .ride__skip) { display: none; }
 .ride button {
   min-height: 60px;
   border: 2px solid var(--r-line);
@@ -97,6 +105,7 @@
 }
 .ride button[aria-pressed='true'] { border-color: var(--r-text); }
 .ride button.is-main { background: #0b6b3a; border-color: #0b6b3a; color: #fff; }
+.ride .ride__skip { width: 100%; margin-top: 8px; background: var(--r-warn); border-color: var(--r-warn); color: #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ride button.is-danger { background: #b3140f; border-color: #b3140f; color: #fff; }
 .ride .ride__retry { background: #000; border-color: #000; color: #fff; }
 .ride__controls { display: flex; gap: 10px; margin-top: 8px; }
@@ -132,6 +141,18 @@
   .ride__figures dd { font-size: 21px; }
   .ride button { min-height: 52px; font-size: 17px; }
   .ride__controls button { padding: 0 2px; font-size: 14px; }
+  /* Room for what needs attention. */
+  .ride__status .is-usual { display: none; }
+  .ride__foot .ride__controls { position: sticky; bottom: 0; background: var(--r-bg); }
+  /* Over the map, beside the zoom buttons: the left side is full. */
+  .ride .ride__skip {
+    position: fixed;
+    top: calc(12px + env(safe-area-inset-top));
+    left: calc(max(300px, 46%) + 12px);
+    right: calc(84px + env(safe-area-inset-right));
+    width: auto;
+    margin: 0;
+  }
   /* Over the map, so that the figures stay in view. */
   /* Not quite opaque: Chromium stops painting the whole map under a solid panel. */
   .ride__sheet {

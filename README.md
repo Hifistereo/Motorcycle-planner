@@ -17,9 +17,14 @@ the screen on: a web page gets no positions while the phone is locked or shows
 another app.
 
 - **The planned line never changes.** Leave it, and the app looks for a road back to a
-  place *ahead*, with the same route style. It never goes past a stop you have not
-  visited. Until a road is found it shows how far the route is in a straight line,
-  and says that this is not a road.
+  place *ahead*, with the same route style. Ride beside the route, or start it from
+  another side of town, and that place moves on with you. It never goes past a stop you
+  have not visited; if one holds you back, a **Skip stop** button appears. To ride the
+  whole route from its beginning, tap **More**, **Go to the start first**.
+- **Suggested join** is a guess from the map, in a straight line. **Join here** is where
+  a road calculated by the server gets onto the route.
+- **Weak GPS** pauses the turns. Up to 100 m of error a road to the route is still
+  looked for; beyond that the app keeps your last sure place and waits.
 - **Stops and shaping points.** In the list of stops, each point in between is a
   *stop*, which must be visited, or a *shaping point*, which only gives the route its
   shape and may be passed by. Your own points are stops; those of a generated round
@@ -58,7 +63,7 @@ If the browser blocks storage the planner still works, but a reload loses the pl
 To calculate a route, its stops are sent to the public BRouter server; the map comes
 from OpenFreeMap. Your location is read when you tap **My location**, which only
 moves the map, and during a ride. A ride sends it to the BRouter server only to find a
-road to the start or back to the route.
+road to the start or to the route.
 
 ## How it works
 

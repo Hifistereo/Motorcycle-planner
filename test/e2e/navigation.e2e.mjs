@@ -72,6 +72,18 @@ function answer(url, { hints = true } = {}) {
       ...(hints ? { voicehints, times } : {}) } }] }
 }
 
+/**
+ * A recorded answer, slower at a low speed limit as from the real server. With
+ * the same time for every limit the app takes the server for one that ignores
+ * the rider's settings, and calculates the route a second time.
+ */
+function recorded(fixture, url) {
+  if (url.searchParams.get('profile:maxSpeed') !== '25') return fixture
+  const [feature] = fixture.features
+  const { properties } = feature
+  return { ...fixture, features: [{ ...feature, properties: { ...properties, 'total-time': String(Number(properties['total-time']) * 2) } }] }
+}
+
 /** Runs in the page before the app: a phone whose sensors the test controls. */
 function phone({ voice, storage }) {
   const world = (window.world = { watchers: new Map(), locks: 0, asked: 0, said: [], denied: false, clears: 0, position: undefined })
@@ -152,7 +164,7 @@ async function open({ voice = 'working', storage, plan = draft(STOPS), viewport 
     try { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('motorcycle-planner:draft:v1', d) } } catch { /* blocked */ }
   }, plan)
   const page = await context.newPage()
-  const seen = { gets: [], errors: [], delay: 0 }
+  const seen = { gets: [], errors: [], delay: 0, answeredAt: 0, waiting: 0 }
   page.on('pageerror', (e) => seen.errors.push(e.message))
   await page.route('**/styles/liberty*', (r) => r.fulfill({ json: style('#dfe7dd') }))
   await page.route('**/styles/dark*', (r) => r.fulfill({ json: style('#1b2430') }))
@@ -160,8 +172,11 @@ async function open({ voice = 'working', storage, plan = draft(STOPS), viewport 
     if (r.request().method() === 'POST') return r.fulfill({ json: { profileid: 'custom_nav' } })
     const url = new URL(r.request().url())
     seen.gets.push(url)
+    seen.waiting++
     if (seen.delay) await sleep(seen.delay)
-    return r.fulfill({ json: fixture ?? answer(url, { hints }) }).catch(() => {})
+    await r.fulfill({ json: fixture ? recorded(fixture, url) : answer(url, { hints }) }).catch(() => {})
+    seen.waiting--
+    seen.answeredAt = Date.now()
   })
   await page.goto(BASE, { waitUntil: 'load' })
   const app = { context, page, seen, close: async () => { assert.deepEqual(seen.errors, []); await context.close() } }
@@ -194,10 +209,11 @@ async function eventually(assertion, ms = 8000) {
 }
 const shows = (page, text) => eventually(async () => assert.match(await panel(page).innerText(), text))
 
-/** The route is there and the server check that follows the first one is done. */
+/** The route is there and the server check that follows the first one is done: nothing is asked any more. */
 async function planned({ page, seen }) {
   await button(page, 'Start navigation').first().waitFor({ timeout: 10_000 })
-  await eventually(async () => { assert.equal(await button(page, 'Start navigation').first().isEnabled(), true); assert.ok(seen.gets.length >= 1) })
+  await eventually(async () => { assert.equal(await button(page, 'Start navigation').first().isEnabled(), true); assert.ok(seen.gets.length >= 1)
+    assert.ok(!seen.waiting && Date.now() - seen.answeredAt > 400, 'the server is still being asked') })
 }
 async function start(app) {
   await planned(app)
@@ -300,6 +316,112 @@ check('no connection: the ride goes on, and a road back is not asked for', async
   await context.setOffline(false)
   await linger(app, at(2200, 300), 1500)
   await eventually(() => assert.ok(seen.gets.length > 0))
+  await app.close()
+})
+
+check('away from the start: a suggestion first, then a road to the route ahead, and the start only if asked for', async () => {
+  const app = await open({ plan: draft([at(0, 0), at(12000, 0)]) })
+  const { page, seen } = app
+  await start(app)
+  seen.delay = 1500
+  const pin = page.locator('.join')
+  // Beside the route already, and riding its way.
+  await ride(app, [0, 10, 20, 30, 40].map((m) => at(1500 + m, 900)), { pause: 60, extra: { heading: 90 } })
+  await shows(page, /Not on the route yet/)
+  await shows(page, /Suggested join is .* in a straight line, not by road/)
+  assert.equal(await pin.getAttribute('data-status'), 'suggested')
+  assert.equal(await pin.innerText(), 'Suggested join')
+  assert.equal(await panel(page).locator('.turn-icon').count(), 0)
+  assert.deepEqual(await said(page), ['Ride started. Ride safely.'], 'a guess is not read out')
+  await page.waitForTimeout(400)
+  const inMap = async () => {
+    const [box, map] = [await pin.boundingBox(), await page.locator('.ride__map').boundingBox()]
+    assert.ok(box.x >= map.x && box.x + box.width <= map.x + map.width && box.y + box.height <= map.y + map.height && box.y >= map.y, 'the pin is not on the map')
+  }
+  await eventually(inMap)
+  await shoot(page, 'suggested-join')
+  await eventually(async () => assert.equal(await pin.getAttribute('data-status'), 'confirmed'))
+  assert.equal(await pin.innerText(), 'Join here')
+  assert.ok((await chips(page)).some((c) => /^Join here: .* by road$/.test(c)))
+  const [lon] = seen.gets[0].searchParams.get('lonlats').split('|')[1].split(',').map(Number)
+  assert.ok(metres([lon, 57], at(0, 0)) > 1000, 'the road leads back to the start')
+  assert.ok(seen.gets.length <= 3, `${seen.gets.length} requests`)
+  await page.waitForTimeout(1000)
+  await inMap()
+  await shoot(page, 'join-here')
+  seen.gets.length = 0
+  await button(page, 'More').click()
+  await button(page, 'Go to the start first').click()
+  await shows(page, /Not at the start yet/)
+  assert.equal(await pin.getAttribute('data-status'), 'suggested', 'the old road is still there')
+  await eventually(async () => assert.equal(await pin.getAttribute('data-status'), 'confirmed'))
+  const target = seen.gets[0].searchParams.get('lonlats').split('|')[1].split(',').map(Number)
+  assert.ok(metres(target, at(0, 0)) < 50, 'it does not lead to the start')
+  await button(page, 'More').click()
+  await button(page, 'Join the route further on').waitFor()
+  await app.close()
+})
+
+check('a missed stop: led back to it, until it is skipped with one tap', async () => {
+  const app = await open({ plan: draft([at(0, 0), at(2000, 0), at(16000, 0)]) })
+  const { page, seen } = app
+  await start(app)
+  await ride(app, path(at(0, 0), at(1000, 0)))
+  await ride(app, path(at(1000, 0), at(1000, 700), at(4000, 700)), { pause: 45 })
+  const skip = button(page, 'Skip stop: Bakery')
+  await skip.waitFor()
+  const box = await skip.boundingBox()
+  assert.ok(box.height >= 56 && box.width >= 300 && box.y + box.height <= PHONE.height, 'too small, or out of view')
+  await ride(app, [at(4010, 700), at(4020, 700)])
+  await page.waitForTimeout(1200)
+  await shoot(page, 'held-by-stop')
+  // With a road found there is most to show, so that is when it has to fit.
+  const phase = () => page.locator('.ride').getAttribute('data-phase')
+  for (let east = 4030; await phase() !== 'returning'; east += 30) {
+    assert.ok(east < 7000, 'no road found again')
+    await ride(app, [at(east, 700)], { pause: 300 })
+  }
+  for (const size of VIEWS) {
+    await page.setViewportSize(size)
+    await page.waitForTimeout(300)
+    for (const label of ['Arrival', 'To go', 'Time left']) {
+      const b = await page.locator('.ride__figures').getByText(label, { exact: true }).boundingBox()
+      const foot = await page.locator('.ride__foot').boundingBox()
+      assert.ok(b.y >= foot.y && b.y + b.height <= size.height, `${label} is out of view at ${size.width}x${size.height}`)
+    }
+    for (const name of ['Skip stop: Bakery', 'Pause ride', 'More']) {
+      const b = await button(page, name).boundingBox()
+      assert.ok(b.y >= 0 && b.y + b.height <= size.height && b.x >= 0 && b.x + b.width <= size.width, `${name} is out of view at ${size.width}x${size.height}`)
+    }
+    const map = await page.locator('.ride__map').boundingBox()
+    assert.ok(map.height >= 120, `the map is ${Math.round(map.height)} high at ${size.width}x${size.height}`)
+    await shoot(page, `held-${size.width}x${size.height}`)
+  }
+  await page.setViewportSize(PHONE)
+  seen.gets.length = 0
+  await skip.click()
+  await eventually(() => assert.ok(seen.gets.length > 0))
+  const target = seen.gets[0].searchParams.get('lonlats').split('|')[1].split(',').map(Number)
+  assert.ok(metres(target, at(0, 0)) > 3000, 'still led back')
+  await skip.waitFor({ state: 'detached' })
+  await app.close()
+})
+
+check('an approximate position: no turns, and every size of error has its own advice', async () => {
+  const app = await open()
+  const { page } = app
+  await start(app)
+  await ride(app, path(STOPS[0], at(1000, 0)))
+  await shows(page, /Turn left/)
+  const count = (await said(page)).length
+  await ride(app, path(at(1000, 0), at(1500, 0)), { extra: { accuracy: 80 } })
+  await shows(page, /Approximate position/)
+  assert.equal(await panel(page).locator('.turn-icon').count(), 0)
+  assert.equal((await said(page)).length, count)
+  await page.waitForTimeout(400)
+  await shoot(page, 'approximate')
+  await ride(app, [at(1510, 0)], { extra: { accuracy: 2000 } })
+  await shows(page, /Precise Location/)
   await app.close()
 })
 
@@ -544,7 +666,9 @@ for (const viewport of VIEWS) {
     await button(page, 'More').click()
     await page.waitForTimeout(300)
     await inView('more')
-    assert.deepEqual(await colourAt(page, map.x + 20, map.y + 20), [223, 231, 221], 'the map disappears behind the menu')
+    // The display follows the sun, so after dark it is the night map that has to be there.
+    const night = await page.locator('.ride--night').count()
+    assert.deepEqual(await colourAt(page, map.x + 20, map.y + 20), night ? [27, 36, 48] : [223, 231, 221], 'the map disappears behind the menu')
     await shoot(page, `${viewport.width}x${viewport.height}-more`)
     await app.close()
   })

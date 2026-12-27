@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { phraseFor } from '../../navigation/guidance'
+import { MAX_ACCURACY_M } from '../../navigation/fixes'
+import type { Connector } from '../../navigation/rejoin'
 import type { Instruction, RideView } from '../../navigation/ride'
 import { useRide } from '../../state/ride'
 import { arrival, clock, shortDistance, speedKmh } from './figures'
@@ -24,6 +26,9 @@ export function RideScreen() {
       <div className="ride__foot">
         <Status view={view} />
         <Figures view={view} />
+        {!sheet && view.heldStop !== undefined && (
+          <button type="button" className="ride__skip" onClick={() => useRide.getState().skipStop()}>Skip stop: {view.heldStop}</button>
+        )}
         {!sheet && <Controls view={view} onMore={() => setSheet('more')} />}
       </div>
       {sheet === 'more' && <More view={view} onClose={close} onEnd={() => setSheet('end')} />}
@@ -78,13 +83,20 @@ function describe(instruction: Exclude<Instruction, { type: 'turn' }>, view: Rid
       if (problem === 'denied') return { title: 'Location is off', detail: 'Allow it for this site in the browser settings.', warn: true }
       if (problem === 'unsupported') return { title: 'No location', detail: 'This browser cannot share your location.', warn: true }
       if (view.gps.status === 'waiting') return { title: 'Waiting for GPS', detail: 'It needs a clear view of the sky.' }
+      if (view.gps.status === 'poor' && view.gps.accuracy! <= MAX_ACCURACY_M) {
+        return { title: 'Approximate position', detail: 'Turn directions are paused. Follow the line on the map.', warn: true }
+      }
+      if (view.gps.status === 'poor' && view.gps.accuracy! > 500) {
+        return { title: 'GPS signal is weak', detail: 'Turn on Precise Location for this browser in the phone settings.', warn: true }
+      }
       return { title: 'GPS signal is weak', detail: 'Directions are paused. Follow the line on the map.', warn: true }
     case 'checking': return { title: 'Checking your position' }
     case 'line': return { title: 'Follow the line', detail: 'There are no turn directions for this route.', warn: true }
-    case 'ahead': return { title: shortDistance(instruction.distanceM), detail: instruction.what === 'finish' ? 'to the finish' : 'until you are back on the route' }
+    case 'ahead': return { title: shortDistance(instruction.distanceM), detail: instruction.what === 'finish' ? 'to the finish'
+      : view.phase === 'approach' ? 'until you are on the route' : 'until you are back on the route' }
     case 'lost-route': {
-      const place = view.phase === 'approach' ? 'start' : 'route'
-      const title = view.phase === 'approach' ? 'Not at the start yet' : 'Off the planned route'
+      const place = view.toStart ? 'start' : 'route'
+      const title = view.toStart ? 'Not at the start yet' : view.phase === 'approach' ? 'Not on the route yet' : 'Off the planned route'
       const search = {
         searching: `Finding a road to the ${place}…`,
         waiting: `Looking for a road to the ${place} shortly.`,
@@ -92,7 +104,7 @@ function describe(instruction: Exclude<Instruction, { type: 'turn' }>, view: Rid
         failed: `No road to the ${place} found yet. Trying again soon.`,
       }[instruction.search]
       return { title, warn: true,
-        detail: `${search} In a straight line, not by road, the ${place} is ${shortDistance(instruction.straightM)} ${instruction.compass}.` }
+        detail: `${search} ${view.toStart ? 'The start' : 'Suggested join'} is ${shortDistance(instruction.straightM)} ${instruction.compass} in a straight line, not by road.` }
     }
   }
 }
@@ -101,7 +113,7 @@ function describe(instruction: Exclude<Instruction, { type: 'turn' }>, view: Rid
 
 const GPS_TEXT = { waiting: 'GPS: waiting', good: 'GPS', fair: 'GPS', poor: 'GPS weak', lost: 'GPS lost' }
 
-function Status({ view: { gps, online, quality, phase, unpaved } }: { view: RideView }) {
+function Status({ view: { gps, online, quality, phase, unpaved, join, connector } }: { view: RideView }) {
   const muted = useRide((s) => s.muted)
   const voice = useRide((s) => s.voice)
   const wake = useRide((s) => s.wake)
@@ -113,15 +125,26 @@ function Status({ view: { gps, online, quality, phase, unpaved } }: { view: Ride
       <li className={gpsOk ? 'is-ok' : 'is-bad'}>
         {GPS_TEXT[gps.status]}{gps.accuracy !== undefined && gps.status !== 'lost' ? ` ±${Math.round(gps.accuracy)} m` : ''}
       </li>
-      <li className={online ? 'is-ok' : 'is-bad'}>{online ? 'Online' : 'Offline'}</li>
+      <li className={online ? 'is-ok is-usual' : 'is-bad'}>{online ? 'Online' : 'Offline'}</li>
       {unpaved && <li className="is-note">{unpaved.now ? 'Unpaved road' : `Unpaved in ${shortDistance(unpaved.inM)}`}</li>}
-      {quality === 'none' && <li className="is-bad">No turn directions</li>}
-      {quality === 'partial' && <li className="is-bad">Some turns may be missing</li>}
+      {join?.status === 'confirmed' && <li className="is-way">Join here: {shortDistance(join.roadM)} by road</li>}
+      {connector && surfaceNote(connector.surface).map((note) => <li key={note} className="is-note">{note}</li>)}
+      {!connector && quality === 'none' && <li className="is-bad">No turn directions</li>}
+      {!connector && quality === 'partial' && <li className="is-bad">Some turns may be missing</li>}
       {muted ? <li>Voice off</li> : voice === 'unavailable' && <li className="is-bad">No voice: watch the screen</li>}
       {wake === 'unavailable' && <li className="is-bad">Screen may switch off</li>}
       {!kept && <li className="is-bad">Not saved: keep this page open</li>}
     </ul>
   )
+}
+
+/** What the rider should know about a road before taking it. */
+function surfaceNote({ hardM, unpavedM, unknownM }: Connector['surface']): string[] {
+  const notes: string[] = []
+  if (hardM >= 100) notes.push('Rough road on the way')
+  if (unpavedM >= 100) notes.push('Includes unpaved road')
+  else if (unknownM >= 300) notes.push('Surface unknown')
+  return notes
 }
 
 function Figures({ view }: { view: RideView }) {
@@ -173,7 +196,7 @@ const DISPLAYS = [['auto', 'Auto'], ['day', 'Day'], ['night', 'Night']] as const
 
 function More({ view, onClose, onEnd }: { view: RideView; onClose: () => void; onEnd: () => void }) {
   const display = useRide((s) => s.display)
-  const { skipStop, skipStart, setDisplay } = useRide.getState()
+  const { skipStop, goToStart, setDisplay } = useRide.getState()
   return (
     <div className="ride__sheet" role="group" aria-label="More">
       <div className="ride__choice" role="group" aria-label="Display">
@@ -182,7 +205,9 @@ function More({ view, onClose, onEnd }: { view: RideView; onClose: () => void; o
         ))}
       </div>
       {view.phase === 'approach' && (
-        <button type="button" onClick={() => { skipStart(); onClose() }}>Join the route here, not at the start</button>
+        <button type="button" onClick={() => { goToStart(!view.toStart); onClose() }}>
+          {view.toStart ? 'Join the route further on' : 'Go to the start first'}
+        </button>
       )}
       {view.nextStop && (
         <button type="button" onClick={() => { skipStop(); onClose() }}>Skip stop: {view.nextStop.name}</button>
