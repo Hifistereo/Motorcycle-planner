@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { googleMapsLink, wazeLink } from '../src/io/mapsLinks'
-import { steadyZoom, zoomFor } from '../src/navigation/camera'
+import { steadyZoom, zoomFor, zoomToShow } from '../src/navigation/camera'
 import { isDark, sunHeight } from '../src/navigation/daylight'
 import type { Position, Waypoint } from '../src/types'
 import { line, place, routeOf } from './helpers/replay'
@@ -72,5 +72,16 @@ describe('links to other apps', () => {
     const url = new URL(wazeLink(point(0, 0)))
     expect(url.searchParams.get('ll')).toBe(text(point(0, 0)))
     expect(url.searchParams.get('navigate')).toBe('yes')
+  })
+})
+
+describe('showing where to join', () => {
+  it('goes further out the further away the place is, and never past seeing nothing', () => {
+    const zooms = [500, 2000, 8000, 20_000].map((m) => zoomToShow(m, 57, 390, 500))
+    expect(zooms).toEqual([...zooms].sort((a, b) => b - a))
+    expect(zoomToShow(500_000, 57, 390, 500)).toBeGreaterThanOrEqual(9)
+    // 2 km has to fit into the room behind the rider.
+    const metresPerPixel = (78_271.5 * Math.cos((57 * Math.PI) / 180)) / 2 ** zooms[1]!
+    expect(2000 / metresPerPixel).toBeLessThan(500 * 0.3)
   })
 })

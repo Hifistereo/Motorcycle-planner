@@ -328,6 +328,28 @@ describe('answers that come late', () => {
   })
 })
 
+describe('an answer too late to use', () => {
+  it('is followed by another search after the pause, even if the rider has stopped', async () => {
+    const r = ride([[0, 0], [30_000, 0]], [[[1000, 0], [1000, 1500], [25_000, 1500]], [[3000, 0], [3000, 1500]], [[5500, 0], [5500, 1500]]])
+    const server = r.answer
+    let send = () => {}
+    r.answer = (req) => new Promise((resolve) => { send = () => void server(req).then(resolve) })
+    await r.drive(line([0, 0], [1000, 0], [1000, 1500], [3400, 1500]))
+    r.answer = server
+    send()
+    await settle()
+    const asked = r.requests.length
+    for (let s = 0; s < 40; s++) {
+      r.now += 1000
+      r.fix(place(3400, 1500))
+      await settle()
+      if (s < 13) expect(r.requests).toHaveLength(asked)
+    }
+    expect(r.view.connector).toBeDefined()
+    expect(r.requests.length - asked).toBeLessThanOrEqual(3)
+  })
+})
+
 describe('which road to take', () => {
   const ROUTE: Points = [[0, 0], [30_000, 0]]
   const roads = (tags: Record<string, string>): Road[] => [

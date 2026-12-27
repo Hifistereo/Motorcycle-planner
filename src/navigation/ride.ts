@@ -713,7 +713,12 @@ export class Ride {
     const at = this.fix?.at ?? from.at
     const match = matchTrack(connector.track, at, { fromM: 0, toM: haversine(from.at, at) * 2 + 100 })
     const waited = haversine(from.at, at) < WAITED_M
-    if (!match || (!waited && match.distanceM > WAITED_M)) { this.status = 'waiting'; return }
+    if (!match || (!waited && match.distanceM > WAITED_M)) {
+      // Too late to be of use. The rider is somewhere else, so there is no need to go further before asking again.
+      this.status = 'waiting'
+      this.asked = undefined
+      return
+    }
     const { track, joinM, turns } = connector
     const own = placeTurns(track, turns, `back-${++this.searches}-`)
     // What comes right after joining belongs to the same list, so it is seen coming.

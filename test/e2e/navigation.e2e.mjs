@@ -303,6 +303,89 @@ check('no connection: the ride goes on, and a road back is not asked for', async
   await app.close()
 })
 
+check('away from the start: a suggestion first, then a road to the route ahead, and the start only if asked for', async () => {
+  const app = await open({ plan: draft([at(0, 0), at(12000, 0)]) })
+  const { page, seen } = app
+  await start(app)
+  seen.delay = 1500
+  const pin = page.locator('.join')
+  // Beside the route already, and riding its way.
+  await ride(app, [0, 10, 20, 30, 40].map((m) => at(1500 + m, 900)), { pause: 60, extra: { heading: 90 } })
+  await shows(page, /Not on the route yet/)
+  await shows(page, /Suggested join is .* in a straight line, not by road/)
+  assert.equal(await pin.getAttribute('data-status'), 'suggested')
+  assert.equal(await pin.innerText(), 'Suggested join')
+  assert.equal(await panel(page).locator('.turn-icon').count(), 0)
+  assert.deepEqual(await said(page), ['Ride started. Ride safely.'], 'a guess is not read out')
+  await page.waitForTimeout(400)
+  const inMap = async () => {
+    const [box, map] = [await pin.boundingBox(), await page.locator('.ride__map').boundingBox()]
+    assert.ok(box.x >= map.x && box.x + box.width <= map.x + map.width && box.y + box.height <= map.y + map.height && box.y >= map.y, 'the pin is not on the map')
+  }
+  await eventually(inMap)
+  await shoot(page, 'suggested-join')
+  await eventually(async () => assert.equal(await pin.getAttribute('data-status'), 'confirmed'))
+  assert.equal(await pin.innerText(), 'Join here')
+  assert.ok((await chips(page)).some((c) => /^Join here: .* by road$/.test(c)))
+  const [lon] = seen.gets[0].searchParams.get('lonlats').split('|')[1].split(',').map(Number)
+  assert.ok(metres([lon, 57], at(0, 0)) > 1000, 'the road leads back to the start')
+  assert.ok(seen.gets.length <= 3, `${seen.gets.length} requests`)
+  await page.waitForTimeout(1000)
+  await inMap()
+  await shoot(page, 'join-here')
+  seen.gets.length = 0
+  await button(page, 'More').click()
+  await button(page, 'Go to the start first').click()
+  await shows(page, /Not at the start yet/)
+  assert.equal(await pin.getAttribute('data-status'), 'suggested', 'the old road is still there')
+  await eventually(async () => assert.equal(await pin.getAttribute('data-status'), 'confirmed'))
+  const target = seen.gets[0].searchParams.get('lonlats').split('|')[1].split(',').map(Number)
+  assert.ok(metres(target, at(0, 0)) < 50, 'it does not lead to the start')
+  await button(page, 'More').click()
+  await button(page, 'Join the route further on').waitFor()
+  await app.close()
+})
+
+check('a missed stop: led back to it, until it is skipped with one tap', async () => {
+  const app = await open({ plan: draft([at(0, 0), at(2000, 0), at(16000, 0)]) })
+  const { page, seen } = app
+  await start(app)
+  await ride(app, path(at(0, 0), at(1000, 0)))
+  await ride(app, path(at(1000, 0), at(1000, 700), at(4000, 700)), { pause: 45 })
+  const skip = button(page, 'Skip stop: Bakery')
+  await skip.waitFor()
+  const box = await skip.boundingBox()
+  assert.ok(box.height >= 56 && box.width >= 300 && box.y + box.height <= PHONE.height, 'too small, or out of view')
+  await ride(app, [at(4010, 700), at(4020, 700)])
+  await page.waitForTimeout(1200)
+  await shoot(page, 'held-by-stop')
+  seen.gets.length = 0
+  await skip.click()
+  await eventually(() => assert.ok(seen.gets.length > 0))
+  const target = seen.gets[0].searchParams.get('lonlats').split('|')[1].split(',').map(Number)
+  assert.ok(metres(target, at(0, 0)) > 3000, 'still led back')
+  await skip.waitFor({ state: 'detached' })
+  await app.close()
+})
+
+check('an approximate position: no turns, and every size of error has its own advice', async () => {
+  const app = await open()
+  const { page } = app
+  await start(app)
+  await ride(app, path(STOPS[0], at(1000, 0)))
+  await shows(page, /Turn left/)
+  const count = (await said(page)).length
+  await ride(app, path(at(1000, 0), at(1500, 0)), { extra: { accuracy: 80 } })
+  await shows(page, /Approximate position/)
+  assert.equal(await panel(page).locator('.turn-icon').count(), 0)
+  assert.equal((await said(page)).length, count)
+  await page.waitForTimeout(400)
+  await shoot(page, 'approximate')
+  await ride(app, [at(1510, 0)], { extra: { accuracy: 2000 } })
+  await shows(page, /Precise Location/)
+  await app.close()
+})
+
 check('GPS lost and found again', async () => {
   const app = await open()
   const { page } = app
