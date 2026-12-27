@@ -24,10 +24,10 @@ export function RideScreen() {
       <div className="ride__foot">
         <Status view={view} />
         <Figures view={view} />
-        {sheet === 'more' ? <More view={view} onClose={close} onEnd={() => setSheet('end')} />
-          : sheet === 'end' ? <ConfirmEnd onKeep={close} />
-          : <Controls view={view} onMore={() => setSheet('more')} />}
+        {!sheet && <Controls view={view} onMore={() => setSheet('more')} />}
       </div>
+      {sheet === 'more' && <More view={view} onClose={close} onEnd={() => setSheet('end')} />}
+      {sheet === 'end' && <ConfirmEnd onKeep={close} />}
     </div>
   )
 }

@@ -175,6 +175,17 @@ const chips = (page) => page.locator('.ride__status li').allTextContents()
 const figure = (page, label) => page.locator('.ride__figures div', { has: page.getByText(label, { exact: true }) }).locator('dd').textContent()
 const running = (page) => page.evaluate(() => ({ watchers: window.world.watchers.size, locks: window.world.locks }))
 const shoot = async (page, name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${ENGINE}-ride-${name}.png` }) }
+/** What is really painted: a map can be in its place and still not be drawn. The whole view, as a clip repaints it. */
+async function colourAt(page, x, y) {
+  const shot = (await page.screenshot({ scale: 'css' })).toString('base64')
+  return page.evaluate(async ([data, px, py]) => {
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob())
+    const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height })
+    const context = canvas.getContext('2d')
+    context.drawImage(image, 0, 0)
+    return [...context.getImageData(px, py, 1, 1).data].slice(0, 3)
+  }, [shot, x, y])
+}
 async function eventually(assertion, ms = 8000) {
   for (const end = Date.now() + ms; ;) {
     try { return await assertion() } catch (err) { if (Date.now() > end) throw err }
@@ -528,9 +539,12 @@ for (const viewport of VIEWS) {
     await inView('riding')
     const map = await page.locator('.ride__map').boundingBox()
     assert.ok(map.height >= 150 && map.width >= 250, `map is ${Math.round(map.width)}x${Math.round(map.height)}`)
+    await page.waitForTimeout(1000)
     await shoot(page, `${viewport.width}x${viewport.height}`)
     await button(page, 'More').click()
+    await page.waitForTimeout(300)
     await inView('more')
+    assert.deepEqual(await colourAt(page, map.x + 20, map.y + 20), [223, 231, 221], 'the map disappears behind the menu')
     await shoot(page, `${viewport.width}x${viewport.height}-more`)
     await app.close()
   })
