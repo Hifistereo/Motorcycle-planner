@@ -3,12 +3,12 @@ import type { FeatureCollection } from 'geojson'
 import maplibregl, { type LngLatLike, type MapMouseEvent } from 'maplibre-gl'
 import { usePlanner } from '../state/store'
 import { legIndexAt } from './legIndex'
+import { DAY_STYLE } from './style'
 import { isShaping, type Position } from '../types'
 import { intervalLines } from '../generate/backtracking'
 import { loadViewport, saveViewport } from '../state/preferences'
 import { MapActions } from '../ui/MapActions'
 
-const DEFAULT_STYLE = 'https://tiles.openfreemap.org/styles/liberty'
 const ROUTE_SOURCE = 'planned-route'
 const CANDIDATE_SOURCE = 'candidate-routes'
 /** A press that moves less than this is a click, not a drag. */
@@ -36,13 +36,12 @@ export function MapView() {
   useEffect(() => {
     if (!container.current || map.current) return
 
-    const styleUrl = (import.meta.env['VITE_MAP_STYLE'] as string | undefined) ?? DEFAULT_STYLE
     const view = loadViewport()
     let instance: maplibregl.Map
     try {
       instance = new maplibregl.Map({
         container: container.current,
-        style: styleUrl,
+        style: DAY_STYLE,
         center: [view.lon, view.lat],
         zoom: view.zoom,
         attributionControl: { compact: true },

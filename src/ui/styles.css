@@ -181,6 +181,19 @@ button.primary {
   font-weight: 600;
   padding: 9px;
 }
+a.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  padding: 6px 10px;
+  text-decoration: none;
+}
+.row--apps { margin: 8px 0 0; }
 button.link {
   background: none;
   border: none;
@@ -319,6 +332,7 @@ button.link {
   bottom: calc(44px + env(safe-area-inset-bottom));
 }
 .map-status__open { font-weight: 600; }
+.map-status > .map-status__ride { background: var(--accent); border-color: var(--accent); color: #10161c; font-weight: 700; }
 .map-status__text { padding: 10px 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .map-status__text:empty { display: none; }
 .map-status__error {
@@ -366,7 +380,7 @@ button.link {
 /* --- fingers --- */
 
 @media (max-width: 720px), (pointer: coarse) {
-  button, .chip, select, input[type='text'], input[type='number'] { min-height: 44px; }
+  button, a.button, .chip, select, input[type='text'], input[type='number'] { min-height: 44px; }
   .chip { padding: 4px 14px; }
   .sidebar__toggle { width: 44px; height: 44px; }
   button.link, .disclosure { padding: 0 6px; }

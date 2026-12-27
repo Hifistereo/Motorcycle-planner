@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MapView } from '../map/MapView'
 import { ClearDataPanel } from './ClearDataPanel'
 import { CriteriaPanel } from './CriteriaPanel'
@@ -8,6 +8,11 @@ import { GeneratePanel } from './GeneratePanel'
 import { DraftKeptNotice, InsertStopNotice, InvalidLinkNotice } from './MapNotice'
 import { MapStatus } from './MapStatus'
 import { RoutesPanel } from './RoutesPanel'
+import { RideFound, RideSetup } from './ride/RideDialogs'
+import { RideScreen } from './ride/RideScreen'
+import { clearRide } from '../navigation/snapshot'
+import { useRide } from '../state/ride'
+import { isRouteReady } from '../state/routeReady'
 import { usePlanner } from '../state/store'
 
 /** Matches the two phone layouts in styles.css. */
@@ -25,16 +30,30 @@ export function App() {
   const savedRouteCount = usePlanner((s) => s.savedRoutes.length)
   const reset = usePlanner((s) => s.reset)
 
+  const stage = useRide((s) => s.stage)
+  const canRide = usePlanner(isRouteReady)
+  /** Nothing is routed before an unfinished ride is dealt with, or while riding. */
+  const [checked, setChecked] = useState(false)
+  /** The page address still has to be opened, or changed while riding. */
+  const unopened = useRef(true)
+  useEffect(() => { void useRide.getState().findUnfinished().then(() => setChecked(true)) }, [])
+  const planning = checked && (stage === 'none' || stage === 'setup')
+
   useEffect(() => {
     const open = () => {
+      unopened.current = !planning
+      if (!planning) return
       // Someone sent a link to look at, so a phone shows the map, not the tools.
       if (openPage() === 'restored' && window.matchMedia(PHONE).matches) setSidebarOpen(false)
     }
-    open()
+    // Coming back from a ride, the plan is still there.
+    if (unopened.current) open()
     // A second link opened in this tab changes the address without a reload.
     window.addEventListener('hashchange', open)
     return () => window.removeEventListener('hashchange', open)
-  }, [openPage])
+  }, [openPage, planning])
+
+  if (stage === 'riding') return <RideScreen />
 
   return (
     <div className={sidebarOpen ? 'app' : 'app app--collapsed'}>
@@ -68,7 +87,7 @@ export function App() {
           <GeneratePanel />
           <WaypointList />
           <RoutesPanel />
-          <ClearDataPanel savedRouteCount={savedRouteCount} onCleared={reset} />
+          <ClearDataPanel savedRouteCount={savedRouteCount} onCleared={() => { reset(); void clearRide() }} />
         </div>
 
         <footer className="sidebar__footer">
@@ -96,9 +115,12 @@ export function App() {
             error={error}
             onOpenPanel={() => setSidebarOpen(true)}
             onRetry={recalculate}
+            onRide={canRide ? useRide.getState().prepare : undefined}
           />
         )}
       </main>
+      {stage === 'setup' && <RideSetup />}
+      {stage === 'found' && <RideFound />}
     </div>
   )
 }

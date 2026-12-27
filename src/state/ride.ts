@@ -49,6 +49,8 @@ interface RideState {
   resume(): void
   skipStop(): void
   skipStart(): void
+  /** After the rider allowed the location in the browser settings. */
+  retryPosition(): void
   setMuted(muted: boolean): void
   setDisplay(display: Display): void
   /** Stop riding, or close the screen after arriving. Nothing is left running. */
@@ -259,6 +261,7 @@ export const useRide = create<RideState>((set, get) => {
       sensors?.store()
     },
 
+    retryPosition() { sensors?.start() },
     skipStop() { get().ride?.skipStop() },
     skipStart() { get().ride?.skipStart() },
 
