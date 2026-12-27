@@ -1,7 +1,7 @@
 import { isValidLonLat } from '../analysis/geo'
 import type { RouteCriteria } from '../criteria/schema'
 import { parseCriteria } from '../criteria/validate'
-import type { Waypoint } from '../types'
+import { isShaping, type Waypoint } from '../types'
 import { normaliseOptions, type RoundTripOptions } from '../generate/options'
 import { isDirection, isTargetDistance, type LoopRequest } from './plan'
 
@@ -60,8 +60,8 @@ function parseSavedRoute(value: unknown): SavedRoute | undefined {
     id: r.id,
     name: r.name,
     savedAt: Number(r.savedAt) || 0,
-    waypoints: r.waypoints.map(({ id, lon, lat, name }) =>
-      ({ id, lon, lat, ...(typeof name === 'string' ? { name } : {}) })),
+    waypoints: r.waypoints.map(({ id, lon, lat, name, role }) =>
+      ({ id, lon, lat, ...(typeof name === 'string' ? { name } : {}), ...(isShaping({ role }) ? { role } : {}) })),
     criteria,
     ...(r.roundTripOptions ? { roundTripOptions: normaliseOptions(r.roundTripOptions) } : {}),
     ...(isTargetDistance(r.targetDistanceM) ? { targetDistanceM: r.targetDistanceM } : {}),

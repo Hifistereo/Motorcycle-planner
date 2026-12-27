@@ -1,6 +1,7 @@
 import type { Position, RouteResult, RouteSegment } from '../../types'
 import { cumulativeDistances, isValidLonLat } from '../../analysis/geo'
 import { RoutingError } from '../provider'
+import { parseNavigation } from '../../navigation/turns'
 
 /**
  * BRouter's `messages` table, one row per stretch of route sharing the same OSM
@@ -47,6 +48,7 @@ export function parseBRouterGeoJson(json: unknown): RouteResult {
     ...(duration !== undefined ? { duration } : {}),
     ...(ascend !== undefined ? { ascend } : {}),
     segments: parseSegments(props['messages'], coordinates),
+    navigation: parseNavigation(props, coordinates.length),
     raw: props,
   }
 }

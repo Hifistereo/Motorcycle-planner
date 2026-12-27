@@ -233,6 +233,8 @@ export class BRouterClient implements RoutingProvider {
       profile: profileId,
       alternativeidx: String(req.alternativeIdx ?? 0),
       format: 'geojson',
+      // Turn instructions in the answer. They do not change the route itself.
+      timode: '2',
     })
     if (req.heading !== undefined) q.set('heading', String(Math.round(req.heading)))
     for (const [k, v] of Object.entries(params)) q.set(`profile:${k}`, v)

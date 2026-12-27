@@ -1,5 +1,6 @@
 import { usePlanner } from '../state/store'
 import { defaultWaypointName } from '../io/gpx'
+import { isShaping } from '../types'
 
 export function WaypointList() {
   const waypoints = usePlanner((s) => s.waypoints)
@@ -7,6 +8,7 @@ export function WaypointList() {
   const reorderWaypoints = usePlanner((s) => s.reorderWaypoints)
   const clearWaypoints = usePlanner((s) => s.clearWaypoints)
   const startInsert = usePlanner((s) => s.startInsert)
+  const setWaypointRole = usePlanner((s) => s.setWaypointRole)
 
   if (!waypoints.length) return null
 
@@ -47,6 +49,19 @@ export function WaypointList() {
                 ✕
               </button>
             </span>
+            {i > 0 && i < waypoints.length - 1 && (
+              <label className="waypoints__role">
+                <span>On a ride</span>
+                <select
+                  aria-label={`${name} on a ride`}
+                  value={isShaping(w) ? 'shaping' : 'stop'}
+                  onChange={(e) => setWaypointRole(w.id, e.target.value === 'shaping' ? 'shaping' : 'stop')}
+                >
+                  <option value="stop">Stop: must be visited</option>
+                  <option value="shaping">Shaping point: may be passed by</option>
+                </select>
+              </label>
+            )}
             {i < waypoints.length - 1 && (
               <button
                 type="button"
