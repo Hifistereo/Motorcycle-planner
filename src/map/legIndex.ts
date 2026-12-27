@@ -26,6 +26,13 @@ export function legIndexAt(
   return 1 + viaIndices(pts, vias).filter((index) => index <= at).length
 }
 
+/** Vertex of the line where each waypoint is passed, start and finish included. */
+export function waypointIndices(routeCoords: Position[], waypoints: { lon: number; lat: number }[]): number[] {
+  const project = projector(routeCoords[0]!)
+  const vias = waypoints.slice(1, -1).map((w) => project([w.lon, w.lat]))
+  return [0, ...viaIndices(routeCoords.map(project), vias), routeCoords.length - 1]
+}
+
 /** Vertex index for each via: closest overall while never running backwards. */
 function viaIndices(pts: Point[], vias: Point[]): number[] {
   let cost = new Float64Array(pts.length)

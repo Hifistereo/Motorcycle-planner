@@ -2,10 +2,10 @@ import { create } from 'zustand'
 import type { RouteAnalysis } from '../analysis'
 import { DEFAULT_CRITERIA, PRESETS } from '../criteria/presets'
 import type { RouteCriteria } from '../criteria/schema'
-import { BRouterClient } from '../routing/brouter/client'
 import { RoutingError } from '../routing/provider'
 import { generateRoundTrip, type RoundTripCandidate } from '../generate/roundTrip'
 import type { Direction, RouteResult, Waypoint, WaypointRole } from '../types'
+import { router as provider } from './router'
 import { decodeState, encodeState } from './urlCodec'
 import { loadSavedRoutes, persistSavedRoutes, type SavedRoute } from './storage'
 import { clearDraft, loadDraft, saveDraft } from './draft'
@@ -19,20 +19,6 @@ import { createEvaluator } from '../generate/evaluation'
 import type { GenerationPhase } from '../generate/roundTrip'
 
 const ROUTE_DEBOUNCE_MS = 350
-
-const provider = new BRouterClient({
-  baseUrl: import.meta.env['VITE_BROUTER_URL'] as string | undefined,
-  store: sessionStore(),
-})
-
-/** Merely reading `sessionStorage` throws when the browser blocks site data. */
-function sessionStore(): Storage | undefined {
-  try {
-    return typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
-  } catch {
-    return undefined
-  }
-}
 
 export interface GenerationState {
   phase?: GenerationPhase
