@@ -76,6 +76,18 @@ describe('leaving town on another side than planned', () => {
     near(Math.max(...await joins(r, [0, 8000], [0, 8300])), 0)
   })
 
+  it('keeps to that choice while riding along a later part of the route', async () => {
+    const r = ride([[0, 0], [30_000, 0]], [[[3000, 0], [3000, 2000]]])
+    await r.drive(line([3000, 1500], [3000, 1300]))
+    r.ride.goToStart()
+    await r.drive(line([3000, 1300], [3000, 0], [4500, 0]))
+    expect(r.view).toMatchObject({ phase: 'approach', toStart: true })
+    await r.drive(line([4500, 0], [0, 0], [300, 0]))
+    expect(r.view.phase).toBe('riding')
+    expect(r.said).toContain('Your route starts here.')
+    near(r.view.progressM, 300)
+  })
+
   it('shows the likely place at once, also without a connection', async () => {
     const r = ride(TOWN, [RING])
     r.online = false

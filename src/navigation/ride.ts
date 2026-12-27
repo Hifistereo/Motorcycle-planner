@@ -518,7 +518,7 @@ export class Ride {
   private backOnRoute(fix: Fix): boolean {
     if (fix.accuracy > CONFIDENT_ACCURACY_M) return false
     const { run, track } = this
-    const match = matchTrack(track, fix.at, { fromM: this.progressM - 200, toM: Math.min(this.nextStop()?.alongM ?? Infinity, this.furthest()),
+    const match = matchTrack(track, fix.at, { fromM: this.progressM - 200, toM: Math.min(this.nextStop()?.alongM ?? Infinity, this.toStart ? START_STRETCH_M : this.furthest()),
       expectedM: run?.lastM ?? this.beside.alongM, maxTurnedDeg: 50, ...courseOf(fix) })
     if (!match || match.distanceM > OFF_ROUTE_M * 0.75 || match.turnedDeg === undefined) {
       this.run = undefined
