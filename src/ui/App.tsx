@@ -6,32 +6,28 @@ import { StatsPanel } from './StatsPanel'
 import { WaypointList } from './WaypointList'
 import { GeneratePanel } from './GeneratePanel'
 import { DraftKeptNotice, InsertStopNotice, InvalidLinkNotice } from './MapNotice'
-import { MapStatus } from './MapStatus'
+import { ActionBar } from './ActionBar'
+import { PlanningOverlay, RoutingCard } from './PlanningOverlay'
+import { isPhone, usePhone } from './usePhone'
 import { RoutesPanel } from './RoutesPanel'
 import { RideFound, RideSetup } from './ride/RideDialogs'
 import { RideScreen } from './ride/RideScreen'
 import { clearRide } from '../navigation/snapshot'
 import { useRide } from '../state/ride'
-import { isRouteReady } from '../state/routeReady'
+import { isSearching } from '../state/nextAction'
 import { usePlanner } from '../state/store'
-
-/** Matches the two phone layouts in styles.css. */
-const PHONE = '(max-width: 720px), (max-width: 960px) and (max-height: 500px) and (orientation: landscape)'
 
 export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const openPage = usePlanner((s) => s.openPage)
   const degraded = usePlanner((s) => s.degradedProfileParams)
   const storageFailed = usePlanner((s) => s.storageFailed)
-  const route = usePlanner((s) => s.route)
-  const routing = usePlanner((s) => s.routing)
-  const error = usePlanner((s) => s.error)
-  const recalculate = usePlanner((s) => s.recalculate)
   const savedRouteCount = usePlanner((s) => s.savedRoutes.length)
   const reset = usePlanner((s) => s.reset)
 
   const stage = useRide((s) => s.stage)
-  const canRide = usePlanner(isRouteReady)
+  const phone = usePhone()
+  const searching = usePlanner(isSearching)
   /** Nothing is routed before an unfinished ride is dealt with, or while riding. */
   const [checked, setChecked] = useState(false)
   /** The page address still has to be opened, or changed while riding. */
@@ -44,7 +40,7 @@ export function App() {
       unopened.current = !planning
       if (!planning) return
       // Someone sent a link to look at, so a phone shows the map, not the tools.
-      if (openPage() === 'restored' && window.matchMedia(PHONE).matches) setSidebarOpen(false)
+      if (openPage() === 'restored' && isPhone()) setSidebarOpen(false)
     }
     // Coming back from a ride, the plan is still there.
     if (unopened.current) open()
@@ -53,21 +49,52 @@ export function App() {
     return () => window.removeEventListener('hashchange', open)
   }, [openPage, planning])
 
+  /** Counts requests to see the suggestions, which may first have to be drawn. */
+  const [reveal, setReveal] = useState(0)
+  const showResults = () => { setSidebarOpen(true); setReveal((n) => n + 1) }
+  useEffect(() => {
+    if (!reveal) return
+    const results = document.getElementById('round-trip-results')
+    results?.focus({ preventScroll: true })
+    // After a failure the button to try again with belongs to it.
+    const top = usePlanner.getState().generation.error ? document.getElementById('generate-round-trip') : results
+    top?.scrollIntoView({ block: 'start' })
+  }, [reveal])
+
+  // Once for each search: when its first route or its failure takes the place of
+  // the overlay. What comes later must not move the rider away from what they read.
+  const wasSearching = useRef(false)
+  useEffect(() => {
+    const ended = wasSearching.current && !searching
+    wasSearching.current = searching
+    if (!ended) return
+    const { candidates, error } = usePlanner.getState().generation
+    if (candidates.length || error) showResults()
+    else document.getElementById('generate-round-trip')?.focus({ preventScroll: true })
+  }, [searching])
+
   if (stage === 'riding') return <RideScreen />
 
+  const actions = (placement: 'bottom' | 'sidebar' | 'floating') => (
+    <ActionBar placement={placement} panelOpen={sidebarOpen} onTogglePanel={() => setSidebarOpen(!sidebarOpen)}
+      onShowResults={showResults} />
+  )
   return (
     <div className={sidebarOpen ? 'app' : 'app app--collapsed'}>
       <aside className="sidebar">
         <header className="sidebar__header">
           <h1>Motorcycle Planner</h1>
-          <button
-            type="button"
-            className="link"
-            onClick={() => setSidebarOpen(false)}
-          >
-            Hide
-          </button>
+          {!phone && (
+            <button
+              type="button"
+              className="link"
+              onClick={() => setSidebarOpen(false)}
+            >
+              Hide
+            </button>
+          )}
         </header>
+        {!phone && sidebarOpen && actions('sidebar')}
 
         {degraded && (
           <p className="warn warn--banner">
@@ -99,7 +126,8 @@ export function App() {
       <main className="content">
         <MapView />
         <Notice />
-        {sidebarOpen ? (
+        <RoutingCard />
+        {phone ? null : sidebarOpen ? (
           <button
             type="button"
             className="sidebar__toggle"
@@ -108,17 +136,10 @@ export function App() {
           >
             ‹
           </button>
-        ) : (
-          <MapStatus
-            distanceM={route?.distance}
-            routing={routing}
-            error={error}
-            onOpenPanel={() => setSidebarOpen(true)}
-            onRetry={recalculate}
-            onRide={canRide ? useRide.getState().prepare : undefined}
-          />
-        )}
+        ) : actions('floating')}
       </main>
+      {phone && actions('bottom')}
+      {searching && <PlanningOverlay />}
       {stage === 'setup' && <RideSetup />}
       {stage === 'found' && <RideFound />}
     </div>

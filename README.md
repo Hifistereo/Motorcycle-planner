@@ -12,7 +12,7 @@ computer. There is nothing to install.
 
 ## Riding a route
 
-Tap **Start ride** when the route is ready. Mount the phone, keep the page open and
+Tap **Start navigation** when the route is ready. Mount the phone, keep the page open and
 the screen on: a web page gets no positions while the phone is locked or shows
 another app.
 

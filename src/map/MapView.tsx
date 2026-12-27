@@ -40,6 +40,8 @@ export function MapView() {
     let instance: maplibregl.Map
     try {
       instance = new maplibregl.Map({
+      // Done below, together with framing the route again.
+      trackResize: false,
         container: container.current,
         style: DAY_STYLE,
         center: [view.lon, view.lat],
@@ -54,9 +56,13 @@ export function MapView() {
     map.current = instance
     // Opening or closing the panel changes how much map there is to show the
     // route in, so it is framed again unless the rider has moved the map since.
+    // Nobody moved the map then, so there is no new view to remember.
+    let reshaping = false
     const resizeObserver = new ResizeObserver(() => {
+      reshaping = true
       instance.resize()
       if (framed.current) fitTo(instance, framed.current, 0)
+      reshaping = false
     })
     resizeObserver.observe(container.current)
     instance.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right')
@@ -66,6 +72,7 @@ export function MapView() {
       if ('originalEvent' in e && e.originalEvent) framed.current = undefined
     })
     instance.on('moveend', () => {
+      if (reshaping) return
       const { lng, lat } = instance.getCenter()
       saveViewport({ lon: lng, lat, zoom: instance.getZoom() })
     })

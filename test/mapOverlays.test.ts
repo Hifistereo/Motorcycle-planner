@@ -6,7 +6,6 @@ import { ClearDataPanel } from '../src/ui/ClearDataPanel'
 import { GenerationProgress } from '../src/ui/GenerationProgress'
 import { MapActions } from '../src/ui/MapActions'
 import { DraftKeptNotice, InsertStopNotice } from '../src/ui/MapNotice'
-import { MapStatus } from '../src/ui/MapStatus'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -56,20 +55,6 @@ it.each([[1, 'access is off'], [2, 'not available'], [3, 'too long']])(
     expect(button('Fit route').disabled).toBe(false)
   })
 
-it('shows distance, then progress, then an error with a retry', async () => {
-  const onRetry = vi.fn()
-  const props = { distanceM: 42_000, routing: false, error: undefined, onOpenPanel: vi.fn(), onRetry }
-  show(createElement(MapStatus, props))
-  expect(host.textContent).toContain('42 km')
-  show(createElement(MapStatus, { ...props, routing: true }))
-  expect(host.textContent).toContain('Calculating')
-  show(createElement(MapStatus, { ...props, error: 'BRouter is busy' }))
-  expect(host.textContent).toContain('BRouter is busy')
-  expect(host.textContent).not.toContain('42 km')
-  await tap('Retry')
-  expect(onRetry).toHaveBeenCalledTimes(1)
-})
-
 it('names both neighbours when inserting a stop, and can be cancelled', async () => {
   const onCancel = vi.fn()
   show(createElement(InsertStopNotice, { before: 'Rīga', after: 'Finish', onCancel }))
@@ -102,15 +87,18 @@ it('deletes stored data only after a second, explicit tap', async () => {
   expect(onCleared).toHaveBeenCalledTimes(1)
 })
 
-it('shows that a slow search is alive', () => {
+it('shows that a slow search is alive, and never calls requests routes', () => {
   vi.useFakeTimers()
   try {
-    show(createElement(GenerationProgress, { phase: undefined, requestsUsed: 0, hasResults: false }))
-    expect(host.textContent).toContain('route 1 of up to 8 · 0 s')
+    const generation = { running: true, startedAt: Date.now(), done: 2, total: 8, candidates: [] }
+    show(createElement(GenerationProgress, { generation }))
+    expect(host.textContent).toContain('Still searching for more · 0 s')
     act(() => { vi.advanceTimersByTime(12_000) })
-    expect(host.textContent).toContain('route 1 of up to 8 · 12 s')
-    show(createElement(GenerationProgress, { phase: 'repairing', requestsUsed: 8, hasResults: true }))
-    expect(host.textContent).toContain('route 8 of up to 8')
+    expect(host.textContent).toContain('Still searching for more · 12 s')
+    show(createElement(GenerationProgress, { generation: { ...generation, phase: 'repairing', done: 8 } }))
+    expect(host.textContent).toContain('Repairing out-and-back sections')
+    expect(host.textContent).toContain('8 of at most 8 server requests used, including retries and adjustments')
     expect(host.textContent).toContain('You can use a result now')
+    expect(host.textContent).not.toMatch(/%|route \d of/)
   } finally { vi.useRealTimers() }
 })

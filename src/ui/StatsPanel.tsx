@@ -11,16 +11,17 @@ export function StatsPanel() {
   const error = usePlanner((s) => s.error)
   const backtracking = usePlanner((s) => s.routeBacktracking)
 
-  if (error) return <section className="panel panel--error" role="alert">
+  // The action bar announces it and offers the retry.
+  if (error) return <section className="panel panel--error">
+    <h2>Route</h2>
     <p>{error}</p>
-    <button type="button" onClick={() => usePlanner.getState().recalculate()}>Retry route</button>
   </section>
   if (!analysis || !route) {
     return (
       <section className="panel">
         <h2>Route</h2>
         <p className="hint">
-          {routing ? 'Routing…' : 'Tap the map to drop a start and a finish.'}
+          {routing ? 'Planning route…' : 'Tap the map to drop a start and a finish.'}
         </p>
       </section>
     )

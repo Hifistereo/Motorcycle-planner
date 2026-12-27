@@ -196,12 +196,12 @@ const shows = (page, text) => eventually(async () => assert.match(await panel(pa
 
 /** The route is there and the server check that follows the first one is done. */
 async function planned({ page, seen }) {
-  await button(page, 'Start ride').first().waitFor({ timeout: 10_000 })
-  await eventually(async () => { assert.equal(await button(page, 'Start ride').first().isEnabled(), true); assert.ok(seen.gets.length >= 1) })
+  await button(page, 'Start navigation').first().waitFor({ timeout: 10_000 })
+  await eventually(async () => { assert.equal(await button(page, 'Start navigation').first().isEnabled(), true); assert.ok(seen.gets.length >= 1) })
 }
 async function start(app) {
   await planned(app)
-  await button(app.page, 'Start ride').first().click()
+  await button(app.page, 'Start navigation').first().click()
   await button(app.page, 'Start').click()
   await panel(app.page).waitFor()
   await app.page.waitForTimeout(250)
@@ -227,7 +227,7 @@ check('a whole ride: test voice, start, turns, stop, arrival, nothing left runni
   const app = await open()
   const { page } = app
   await planned(app)
-  await button(page, 'Start ride').first().click()
+  await button(page, 'Start navigation').first().click()
   await button(page, 'Test voice').click()
   await eventually(async () => assert.match((await said(page)).join('|'), /Voice test/))
   await page.getByText('The phone is speaking.', { exact: false }).waitFor()
@@ -252,7 +252,7 @@ check('a whole ride: test voice, start, turns, stop, arrival, nothing left runni
   assert.deepEqual(app.seen.gets.filter((u) => u.searchParams.has('heading')), [], 'no road back was needed')
   await shoot(page, 'arrived')
   await button(page, 'Close').click()
-  await button(page, 'Start ride').first().waitFor()
+  await button(page, 'Start navigation').first().waitFor()
   await page.reload()
   await planned(app)
   assert.equal(await page.getByText('unfinished ride').count(), 0, 'a finished ride is not offered again')
@@ -394,7 +394,7 @@ check('pause stops the sensors, end asks first, and the plan is still there', as
   await button(page, 'More').click()
   await button(page, 'End ride').click()
   await button(page, 'End ride').click()
-  await button(page, 'Start ride').first().waitFor()
+  await button(page, 'Start navigation').first().waitFor()
   assert.deepEqual(await running(page), { watchers: 0, locks: 0 })
   const count = (await said(page)).length
   await page.waitForTimeout(1500)
@@ -437,7 +437,7 @@ check('refused location says so and can be tried again', async () => {
   const { page } = app
   await planned(app)
   await page.evaluate(() => { window.world.denied = true })
-  await button(page, 'Start ride').first().click()
+  await button(page, 'Start navigation').first().click()
   await button(page, 'Start').click()
   await shows(page, /Location is off/)
   await page.evaluate(() => { window.world.denied = false })
@@ -452,7 +452,7 @@ for (const voice of ['none', 'broken']) {
     const app = await open({ voice })
     const { page } = app
     await planned(app)
-    await button(page, 'Start ride').first().click()
+    await button(page, 'Start navigation').first().click()
     await button(page, 'Test voice').click()
     await page.getByText('Voice directions do not work in this browser', { exact: false }).waitFor()
     await button(page, 'Start').click()
@@ -481,7 +481,7 @@ check('a route without turn directions is marked before and during the ride', as
   const app = await open({ hints: false })
   const { page } = app
   await planned(app)
-  await button(page, 'Start ride').first().click()
+  await button(page, 'Start navigation').first().click()
   await page.getByText('The server sent no turn directions', { exact: false }).waitFor()
   await button(page, 'Start').click()
   await ride(app, path(STOPS[0], at(500, 0)))
@@ -664,7 +664,7 @@ check('tapping the map during a ride does not change the plan', async () => {
   await button(page, 'More').click()
   await button(page, 'End ride').click()
   await button(page, 'End ride').click()
-  await button(page, 'Start ride').first().waitFor()
+  await button(page, 'Start navigation').first().waitFor()
   assert.equal(await page.locator('.waypoints li').count(), 3)
   assert.equal(seen.gets.length, 0)
   await app.close()

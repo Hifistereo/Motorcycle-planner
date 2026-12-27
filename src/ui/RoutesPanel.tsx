@@ -3,7 +3,6 @@ import { usePlanner } from '../state/store'
 import { shareBlocker } from '../state/planReadiness'
 import { downloadFile } from '../io/download'
 import { googleMapsLink, wazeLink } from '../io/mapsLinks'
-import { useRide } from '../state/ride'
 import { haversine } from '../analysis/geo'
 import { copyLink, shareFile, shareLink, type LinkOutcome } from '../io/share'
 import { routeToGpx, parseGpx } from '../io/gpx'
@@ -80,7 +79,7 @@ export function RoutesPanel() {
 
   return (
     <>
-    <RidePanel blocker={blocker} />
+    <OtherAppsPanel blocker={blocker} />
     <section className="panel">
       <h2>Share and save</h2>
 
@@ -192,40 +191,32 @@ export function RoutesPanel() {
   )
 }
 
-/** Riding the plan here, or handing it to an app that finds its own way. */
-function RidePanel({ blocker }: { blocker: string | undefined }) {
+/** Handing the plan to an app that finds its own way. */
+function OtherAppsPanel({ blocker }: { blocker: string | undefined }) {
   const waypoints = usePlanner((s) => s.waypoints)
   const route = usePlanner((s) => s.route)
-  if (waypoints.length < 2) return null
-  const ready = blocker === undefined && route
-  const google = ready ? googleMapsLink(waypoints, route) : undefined
+  if (blocker !== undefined || !route || waypoints.length < 2) return null
+  const google = googleMapsLink(waypoints, route)
   const start = waypoints[0]!
   const finish = waypoints[waypoints.length - 1]!
   const isLoop = haversine([start.lon, start.lat], [finish.lon, finish.lat]) < 200
 
   return (
     <section className="panel">
-      <h2>Ride</h2>
-      <button type="button" className="primary" disabled={!ready} onClick={() => useRide.getState().prepare()}>
-        Start ride
-      </button>
-      {google && (
-        <>
-          <div className="row row--apps">
-            <a className="button" href={google.url} target="_blank" rel="noopener noreferrer">Google Maps (approximate)</a>
-            <a className="button" href={wazeLink(start)} target="_blank" rel="noopener noreferrer">Waze to the start</a>
-            {!isLoop && <a className="button" href={wazeLink(finish)} target="_blank" rel="noopener noreferrer">Waze to the finish</a>}
-          </div>
-          <p className="hint">
-            Google Maps and Waze choose their own roads, so they will not follow this route exactly.
-            Google Maps gets up to three points on the way, Waze only the destination.
-          </p>
-          {google.leftOut > 0 && (
-            <p className="warn">
-              {google.leftOut} of your stops {google.leftOut === 1 ? 'does' : 'do'} not fit into the Google Maps link.
-            </p>
-          )}
-        </>
+      <h2>Other navigation apps</h2>
+      <div className="row row--apps">
+        <a className="button" href={google.url} target="_blank" rel="noopener noreferrer">Google Maps (approximate)</a>
+        <a className="button" href={wazeLink(start)} target="_blank" rel="noopener noreferrer">Waze to the start</a>
+        {!isLoop && <a className="button" href={wazeLink(finish)} target="_blank" rel="noopener noreferrer">Waze to the finish</a>}
+      </div>
+      <p className="hint">
+        Google Maps and Waze choose their own roads, so they will not follow this route exactly.
+        Google Maps gets up to three points on the way, Waze only the destination.
+      </p>
+      {google.leftOut > 0 && (
+        <p className="warn">
+          {google.leftOut} of your stops {google.leftOut === 1 ? 'does' : 'do'} not fit into the Google Maps link.
+        </p>
       )}
     </section>
   )
