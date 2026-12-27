@@ -125,12 +125,12 @@ function Status({ view: { gps, online, quality, phase, unpaved, join, connector 
       <li className={gpsOk ? 'is-ok' : 'is-bad'}>
         {GPS_TEXT[gps.status]}{gps.accuracy !== undefined && gps.status !== 'lost' ? ` ±${Math.round(gps.accuracy)} m` : ''}
       </li>
-      <li className={online ? 'is-ok' : 'is-bad'}>{online ? 'Online' : 'Offline'}</li>
+      <li className={online ? 'is-ok is-usual' : 'is-bad'}>{online ? 'Online' : 'Offline'}</li>
       {unpaved && <li className="is-note">{unpaved.now ? 'Unpaved road' : `Unpaved in ${shortDistance(unpaved.inM)}`}</li>}
       {join?.status === 'confirmed' && <li className="is-way">Join here: {shortDistance(join.roadM)} by road</li>}
       {connector && surfaceNote(connector.surface).map((note) => <li key={note} className="is-note">{note}</li>)}
-      {quality === 'none' && <li className="is-bad">No turn directions</li>}
-      {quality === 'partial' && <li className="is-bad">Some turns may be missing</li>}
+      {!connector && quality === 'none' && <li className="is-bad">No turn directions</li>}
+      {!connector && quality === 'partial' && <li className="is-bad">Some turns may be missing</li>}
       {muted ? <li>Voice off</li> : voice === 'unavailable' && <li className="is-bad">No voice: watch the screen</li>}
       {wake === 'unavailable' && <li className="is-bad">Screen may switch off</li>}
       {!kept && <li className="is-bad">Not saved: keep this page open</li>}

@@ -359,9 +359,20 @@ check('a missed stop: led back to it, until it is skipped with one tap', async (
   await ride(app, [at(4010, 700), at(4020, 700)])
   await page.waitForTimeout(1200)
   await shoot(page, 'held-by-stop')
+  // With a road found there is most to show, so that is when it has to fit.
+  const phase = () => page.locator('.ride').getAttribute('data-phase')
+  for (let east = 4030; await phase() !== 'returning'; east += 30) {
+    assert.ok(east < 7000, 'no road found again')
+    await ride(app, [at(east, 700)], { pause: 300 })
+  }
   for (const size of VIEWS) {
     await page.setViewportSize(size)
     await page.waitForTimeout(300)
+    for (const label of ['Arrival', 'To go', 'Time left']) {
+      const b = await page.locator('.ride__figures').getByText(label, { exact: true }).boundingBox()
+      const foot = await page.locator('.ride__foot').boundingBox()
+      assert.ok(b.y >= foot.y && b.y + b.height <= size.height, `${label} is out of view at ${size.width}x${size.height}`)
+    }
     for (const name of ['Skip stop: Bakery', 'Pause ride', 'More']) {
       const b = await button(page, name).boundingBox()
       assert.ok(b.y >= 0 && b.y + b.height <= size.height && b.x >= 0 && b.x + b.width <= size.width, `${name} is out of view at ${size.width}x${size.height}`)

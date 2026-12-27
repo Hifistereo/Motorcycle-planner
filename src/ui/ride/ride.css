@@ -92,6 +92,8 @@
 .ride__figures dd { margin: 0; font-size: 27px; line-height: 1.15; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ride__figures small { font-size: 14px; font-weight: 700; }
 .ride__stop { margin: 4px 0 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The skip button names the stop already. */
+.ride__stop:has(+ .ride__skip) { display: none; }
 .ride button {
   min-height: 60px;
   border: 2px solid var(--r-line);
@@ -139,6 +141,9 @@
   .ride__figures dd { font-size: 21px; }
   .ride button { min-height: 52px; font-size: 17px; }
   .ride__controls button { padding: 0 2px; font-size: 14px; }
+  /* Room for what needs attention. */
+  .ride__status .is-usual { display: none; }
+  .ride__foot .ride__controls { position: sticky; bottom: 0; background: var(--r-bg); }
   /* Over the map, beside the zoom buttons: the left side is full. */
   .ride .ride__skip {
     position: fixed;
