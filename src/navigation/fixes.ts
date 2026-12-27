@@ -19,6 +19,8 @@ export interface Fix {
   accuracy: number
   /** Metres per second. */
   speed: number
+  /** The speed is worked out from positions, since the phone reported none. */
+  guessed: boolean
   /** Direction of movement. Unknown when standing still, whatever the phone says. */
   course?: number
   time: number
@@ -67,14 +69,14 @@ export class FixFilter {
 
     const speed = this.speedOf(raw, at)
     const course = this.courseOf(raw, at, speed)
-    const fix: Fix = { at, accuracy: raw.accuracy, speed, time: raw.time,
+    const fix: Fix = { at, accuracy: raw.accuracy, speed, guessed: !reported(raw.speed), time: raw.time,
       gapS: this.last ? (raw.time - this.last.time) / 1000 : 0, ...(course === undefined ? {} : { course }) }
     this.last = fix
     return { fix }
   }
 
   private speedOf(raw: RawFix, at: Position): number {
-    if (raw.speed !== null && Number.isFinite(raw.speed) && raw.speed >= 0) return raw.speed
+    if (reported(raw.speed)) return raw.speed
     if (!this.last) return 0
     const elapsed = raw.time - this.last.time
     if (elapsed > MAX_SPEED_GAP_MS) return 0
@@ -99,6 +101,8 @@ export class FixFilter {
   }
 }
 
+const reported = (speed: number | null): speed is number => speed !== null && Number.isFinite(speed) && speed >= 0
+
 function reachable(from: Position, time: number, accuracy: number, to: RawFix): boolean {
   const seconds = Math.max(1, (to.time - time) / 1000)
   return haversine(from, [to.lon, to.lat]) - accuracy - to.accuracy <= MAX_SPEED * seconds
@@ -114,7 +118,10 @@ export class Odometer {
     // Standing still. The anchor stays, so slow crawling is counted once it adds up.
     if (fix.speed < 0.7) return
     const step = haversine(this.anchor, fix.at)
-    if (step < Math.max(10, Math.min(30, fix.accuracy))) return
+    // Without a reported speed, wandering positions look like slow riding, so only
+    // a distance they cannot wander counts. It is all counted once that is reached.
+    const least = fix.guessed ? Math.max(20, Math.min(80, fix.accuracy * 2.5)) : Math.max(10, Math.min(30, fix.accuracy))
+    if (step < least) return
     this.metres += step
     this.anchor = fix.at
   }

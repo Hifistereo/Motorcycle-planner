@@ -10,6 +10,29 @@ No API keys, no account, no backend — it is a static site.
 **Use it at <https://hifistereo.github.io/Motorcycle-planner/>**, on a phone or a
 computer. There is nothing to install.
 
+## Riding a route
+
+Tap **Start ride** when the route is ready. Mount the phone, keep the page open and
+the screen on: a web page gets no positions while the phone is locked or shows
+another app.
+
+- **The planned line never changes.** Leave it, and the app looks for a road back to a
+  place *ahead*, with the same route style. It never goes past a stop you have not
+  visited. Until a road is found it shows how far the route is in a straight line,
+  and says that this is not a road.
+- **Stops and shaping points.** In the list of stops, each point in between is a
+  *stop*, which must be visited, or a *shaping point*, which only gives the route its
+  shape and may be passed by. Your own points are stops; those of a generated round
+  trip are shaping points. A stop is only skipped when you tap **Skip stop**.
+- **Voice** is in English and can be muted. Try **Test voice** before you leave.
+- **Interrupted?** Reload the page, or open it again within 48 hours, and it offers to
+  resume the same calculated route, with nothing calculated again.
+- **Offline** the ride goes on along the loaded route. The map may stay blank, a way
+  back cannot be calculated, and the page cannot be reloaded.
+
+**Google Maps (approximate)** and **Waze** open those apps instead. Both choose their
+own roads: Google Maps gets up to three points on the way, Waze only the destination.
+
 ## Sharing a route
 
 - **Share route** or **Copy link** sends the plan: the stops and their names, the
@@ -29,12 +52,13 @@ until you open or discard it.
 ## What is stored, and where
 
 Saved routes, the unfinished plan, the route style and the last map position are kept
-in this browser only. **Clear stored data**, at the bottom of the panel, deletes them.
+in this browser only. So is a ride under way, until it is finished or ended. **Clear stored data**, at the bottom of the panel, deletes them.
 If the browser blocks storage the planner still works, but a reload loses the plan.
 
 To calculate a route, its stops are sent to the public BRouter server; the map comes
-from OpenFreeMap. Your location is only read when you tap **My location**, and only
-moves the map.
+from OpenFreeMap. Your location is read when you tap **My location**, which only
+moves the map, and during a ride. A ride sends it to the BRouter server only to find a
+road to the start or back to the route.
 
 ## How it works
 
@@ -132,6 +156,7 @@ npm run dev
 | `npm run typecheck` | Types only |
 | `npm run e2e` | Browser run against a stubbed BRouter and map style |
 | `node test/e2e/mobile.e2e.mjs` | The same for phones: layout, touch, sharing, drafts. `E2E_BROWSER=webkit` for Safari's engine |
+| `node test/e2e/navigation.e2e.mjs` | Simulated rides, with the same settings |
 
 Run `npm run build` before `npm run e2e`. The latter serves the built app and drives a real browser with the
 network stubbed: clicking the map, the profile upload, criteria reaching the
@@ -160,6 +185,7 @@ Configuration (`.env.local`):
 | --- | --- | --- |
 | `VITE_BROUTER_URL` | `https://brouter.de/brouter` | Routing endpoint |
 | `VITE_MAP_STYLE` | OpenFreeMap Liberty | MapLibre style URL |
+| `VITE_MAP_STYLE_NIGHT` | OpenFreeMap Dark | The same for riding at night |
 | `VITE_BASE` | `/` | Path the site is served from |
 
 All `VITE_*` values end up in the public site, so never put a secret in one.
@@ -215,6 +241,12 @@ refreshed.
   are lost when site data is cleared; sharing goes through the URL instead.
 - **Phones are tested in emulation**, with Chromium and with WebKit, Safari's engine.
   Dragging and pinching the map in WebKit cannot be automated and needs a real iPhone.
+- **Riding directions know the road network, not the road.** There are no street names,
+  traffic, closures or speed limits. A way back needs a connection and takes the server
+  seconds, and it can begin with a U-turn. Parallel roads look the same to GPS until
+  they part. After a longer gap in the signal, stops on the part of the route that was
+  covered meanwhile count as visited.
+- **GPX files do not say which points are stops.** Opened again, all of them are.
 - **No POI search yet** — no fuel, food, viewpoints or place search. Planned,
   deliberately out of scope for now.
 

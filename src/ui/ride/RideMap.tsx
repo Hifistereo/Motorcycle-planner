@@ -10,7 +10,7 @@ const PITCH = 45
 /** How much of the road ahead is drawn on top, where the route crosses or repeats itself. */
 const AHEAD_M = 1500
 /** The ridden part grows to thousands of points, so it is not redrawn for every metre. */
-const DONE_STEP_M = 100
+const DONE_STEP_M = 40
 
 /** Shown until the real style has loaded, and instead of it where there is no connection. */
 const plain = (night: boolean): StyleSpecification => ({ version: 8, sources: {},
@@ -62,6 +62,8 @@ export function RideMap({ ride, view, night }: RideMapProps) {
       pinching.current = false
       setOwnZoom(instance.getZoom())
     })
+    // Read by the browser tests, which cannot look into the canvas.
+    instance.on('moveend', () => { instance.getContainer().dataset.zoom = instance.getZoom().toFixed(2) })
     const resize = new ResizeObserver(() => instance.resize())
     resize.observe(container.current)
     return () => {

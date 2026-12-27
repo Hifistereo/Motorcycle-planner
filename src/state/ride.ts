@@ -5,7 +5,6 @@ import { Ride, type RidePlan, type RideProgress, type RideView } from '../naviga
 import { clearRide, loadRide, mayHaveRide, saveRidePlan, saveRideProgress, type StoredRide } from '../navigation/snapshot'
 import { Speaker, type VoiceStatus } from '../navigation/speech'
 import { ScreenLock, type WakeStatus } from '../navigation/wakeLock'
-import type { TurnQuality } from '../navigation/turns'
 import { readStored, writeStored } from './deviceStorage'
 import { asRecord } from './preferences'
 import { isRouteReady } from './routeReady'
@@ -26,8 +25,11 @@ interface RideState {
   view: RideView | undefined
   ride: Ride | undefined
   found: { progressM: number; totalM: number; savedAt: number } | undefined
-  /** Quality of the instructions of the route about to be ridden. */
-  quality: TurnQuality
+  /**
+   * What the sheet before starting is about. Taken when it opens, because the
+   * planner may calculate its route again behind it.
+   */
+  next: RidePlan | undefined
   muted: boolean
   voice: VoiceStatus
   wake: WakeStatus
@@ -186,7 +188,7 @@ export const useRide = create<RideState>((set, get) => {
     view: undefined,
     ride: undefined,
     found: undefined,
-    quality: 'none',
+    next: undefined,
     ...loadPrefs(),
     voice: 'unknown',
     wake: 'off',
@@ -222,12 +224,14 @@ export const useRide = create<RideState>((set, get) => {
     prepare() {
       const planner = usePlanner.getState()
       if (!isRouteReady(planner)) return
-      set({ stage: 'setup', voice: 'unknown', problem: undefined, quality: planner.route!.navigation?.quality ?? 'none' })
+      const { waypoints, criteria, route } = planner
+      set({ stage: 'setup', voice: 'unknown', problem: undefined,
+        next: { id: `ride-${Date.now().toString(36)}`, waypoints, criteria, route: route! } })
     },
 
     cancel() {
       silence()
-      set({ stage: 'none' })
+      set({ stage: 'none', next: undefined })
     },
 
     testVoice() {
@@ -238,11 +242,9 @@ export const useRide = create<RideState>((set, get) => {
     },
 
     start() {
-      const planner = usePlanner.getState()
-      if (!isRouteReady(planner)) return set({ stage: 'none' })
-      const { waypoints, criteria, route } = planner
-      const plan: RidePlan = { id: `ride-${Date.now().toString(36)}`, waypoints, criteria, route: route! }
-      set({ kept: true })
+      const { next: plan } = get()
+      if (!plan) return
+      set({ kept: true, next: undefined })
       begin(plan)
       // Speaking within the tap is what allows iPhones to speak later on their own.
       voice().say('Ride started. Ride safely.', 'news')

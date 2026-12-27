@@ -36,6 +36,12 @@ export function routeOf(coordinates: Position[], turns: (Omit<Turn, 'index'> & {
   }
   return { coordinates, distance: track.total, duration: track.total / 20, segments: [], navigation, ...extra }
 }
+
+/** East 2 km, left, north 1 km, right, east 2 km. */
+export const BENDS: [number, number][] = [[0, 0], [2000, 0], [2000, 1000], [4000, 1000]]
+export const bends = () => routeOf(line(...BENDS), [
+  { at: place(2000, 0), kind: 'left' }, { at: place(2000, 1000), kind: 'right' }])
+
 const nearest = (coords: Position[], at: Position) => coords.reduce((best, c, i) => haversine(c, at) < haversine(coords[best]!, at) ? i : best, 0)
 
 export const plan = (route: RouteResult, vias: Partial<Waypoint>[] = []): RidePlan => ({

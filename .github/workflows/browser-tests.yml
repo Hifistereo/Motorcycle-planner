@@ -40,6 +40,9 @@ jobs:
         if: matrix.browser == 'chromium'
       - run: node test/e2e/mobile.e2e.mjs
         if: ${{ !cancelled() }}
+      # Simulated rides. Real GPS, voices, headsets and screen locking need a phone.
+      - run: node test/e2e/navigation.e2e.mjs
+        if: ${{ !cancelled() }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

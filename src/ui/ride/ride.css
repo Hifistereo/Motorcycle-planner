@@ -107,6 +107,10 @@
 .ride__choice button { flex: 1; }
 .ride__question { margin: 0; font-size: 20px; font-weight: 700; }
 
+@media (max-width: 380px) {
+  .ride__controls button { font-size: 16px; }
+}
+
 /* Too short to stack: directions and figures on the left, the map on the right. */
 @media (max-height: 500px) and (orientation: landscape) {
   .ride { grid-template-columns: minmax(300px, 46%) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -120,6 +124,16 @@
   .ride__panel--warn .ride__text { font-size: 14px; }
   .ride__figures dd { font-size: 21px; }
   .ride button { min-height: 52px; font-size: 17px; }
+  .ride__controls button { font-size: 15px; }
+  /* Over the map, so that the figures stay in view. */
+  .ride__sheet {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    width: 54%;
+    padding: 10px calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) 12px;
+    background: var(--r-bg);
+  }
 }
 
 /* --- before and after --- */

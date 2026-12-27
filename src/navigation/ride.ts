@@ -247,7 +247,7 @@ export class Ride {
   /** The page was in the background: positions stopped, and what was being said is out of date. */
   restartPositions(): void {
     this.filter = new FixFilter()
-        this.fix = undefined
+    this.fix = undefined
     this.poor = undefined
     this.off = { count: 0, since: 0 }
     this.wrongWay = undefined
@@ -636,7 +636,7 @@ export class Ride {
       instruction: this.instruction(),
       ...(fix ? { position: fix.at } : {}),
       ...(fix?.course === undefined ? {} : { course: fix.course }),
-      speed: status === 'good' || status === 'fair' ? fix!.speed : 0,
+      speed: arrived ? 0 : status === 'good' || status === 'fair' ? fix!.speed : 0,
       gps: { status, ...(accuracy === undefined ? {} : { accuracy }) },
       online: this.deps.isOnline(),
       progressM: arrived ? track.total : this.progressM,

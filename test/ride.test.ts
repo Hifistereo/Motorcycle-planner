@@ -4,16 +4,11 @@ import { haversine } from '../src/analysis/geo'
 import { RoutingError } from '../src/routing/provider'
 import { parseBRouterGeoJson } from '../src/routing/brouter/parse'
 import { buildTrack, sliceTrack } from '../src/navigation/track'
-import { line, place, plan, Replay, routeOf, settle } from './helpers/replay'
+import { bends, BENDS, line, place, plan, Replay, routeOf, settle } from './helpers/replay'
 
 /** Metres of riding between two progress readings that may not be out by more. */
 const near = (actual: number, expected: number, within = 30) => expect(Math.abs(actual - expected), `${actual} is not ${expected}`).toBeLessThan(within)
 const at = (p: ReturnType<typeof place>) => ({ lon: p[0], lat: p[1] })
-
-/** East 2 km, left, north 1 km, right, east 2 km. */
-const BENDS: [number, number][] = [[0, 0], [2000, 0], [2000, 1000], [4000, 1000]]
-const bends = () => routeOf(line(...BENDS), [
-  { at: place(2000, 0), kind: 'left' }, { at: place(2000, 1000), kind: 'right' }])
 
 describe('riding the planned route', () => {
   it('counts down to turns, announces each stage once and arrives', async () => {
@@ -116,6 +111,37 @@ describe('roads that repeat', () => {
   })
 })
 
+describe('riding against the plan', () => {
+  it('does not take a loop ridden backwards from its start for having finished', async () => {
+    const loop: [number, number][] = [[0, 0], [1000, 0], [1000, 1000], [0, 1000], [0, 0]]
+    const r = new Replay(plan(routeOf(line(...loop))))
+    await r.drive(line([0, 0], [0, 1000], [1000, 1000]))
+    expect(r.view.phase).toBe('off')
+    expect(r.view.progressM).toBeLessThan(100)
+    expect(r.said).not.toContain('You have arrived.')
+  })
+
+  it('does not follow a rider who turns off at the crossing of a figure eight', async () => {
+    const path: [number, number][] = [[0, 0], [1000, 1000], [1000, 0], [0, 1000], [0, 0]]
+    const r = new Replay(plan(routeOf(line(...path))))
+    // At the crossing onto the other diagonal, against its planned direction.
+    await r.drive(line([0, 0], [500, 500], [1000, 0]))
+    expect(r.view.phase).toBe('off')
+    expect(r.view.progressM).toBeLessThan(800)
+  })
+
+  it('stays on the right pass of a stretch that is ridden twice the same way', async () => {
+    const path: [number, number][] = [[0, 0], [2000, 0], [2000, 1000], [0, 1000], [0, 0], [2000, 0], [3000, 0]]
+    const r = new Replay(plan(routeOf(line(...path), [{ at: place(2000, 0), kind: 'left' }])))
+    await r.drive(line([0, 0], [1500, 0]))
+    near(r.view.progressM, 1500)
+    expect(r.view.instruction).toMatchObject({ type: 'turn', turn: { kind: 'left' } })
+    await r.drive(line([1500, 0], ...path.slice(1, 5), [1500, 0]))
+    near(r.view.progressM, 7500)
+    expect(r.view.instruction).toMatchObject({ type: 'ahead', what: 'finish' })
+  })
+})
+
 describe('leaving the route', () => {
   /** Misses the left turn and carries on east; a road leads back up at x = 2600. */
   const missed = async (r: Replay) => r.drive(line([0, 0], [2300, 0]))
@@ -193,6 +219,17 @@ describe('leaving the route', () => {
     expect(r.view.stopsLeft).toBe(0)
     await r.drive(line([500, 1500], [100, 1500]))
     expect(r.view.phase).toBe('riding')
+  })
+
+  it('does not count a stop as visited when the rider joins the route beyond it', async () => {
+    const r = new Replay(plan(bends(), [at(place(2000, 500))]))
+    await r.drive(line([0, 0], [1500, 0], [1500, 1300], [2500, 1300], [2500, 1000], [3500, 1000]))
+    expect(r.view.nextStop?.name).toBe('Stop 1')
+    expect(r.view.phase).toBe('off')
+    expect(r.said).not.toContain('Stop reached: Stop 1.')
+    r.ride.skipStop()
+    await r.drive(line([3500, 1000], [3900, 1000]))
+    expect(r.view.phase, 'only the rider lets go of a stop').toBe('riding')
   })
 
   it('may pass by a shaping point', async () => {
@@ -274,6 +311,7 @@ describe('asking the server for a road back', () => {
     const r = await lost(() => new Promise((resolve) => { finish = resolve }))
     await r.drive(line([2300, 0], [2300, 1000], [2700, 1000]))
     expect(r.view.phase).toBe('riding')
+    expect(r.requests[0]!.signal!.aborted, 'the request is given up as well').toBe(true)
     finish(routeOf(line([2300, 0], [2000, 0], [2000, 400])))
     await r.wait(2)
     expect(r.view.connector).toBeUndefined()
@@ -409,7 +447,33 @@ describe('GPS that cannot be trusted', () => {
   })
 })
 
+describe('standing still', () => {
+  it.each([4, 12, 25])('with positions that wander %i m, on a phone that reports no speed', async (error) => {
+    const r = new Replay(plan(bends()))
+    await r.drive(line([0, 0], [1000, 0]), { bare: true })
+    const { riddenM, progressM } = r.view
+    const said = r.said.length
+    for (let s = 0; s < 180; s++) {
+      r.now += 1000
+      r.fix(place(1000 + Math.sin(s / 9) * error, Math.cos(s / 13) * error), { speed: null, heading: null, accuracy: Math.max(8, error) })
+      await settle()
+    }
+    expect(r.view.phase).toBe('riding')
+    expect(r.requests).toEqual([])
+    expect(r.said).toHaveLength(said)
+    near(r.view.progressM, progressM, 60)
+    near(r.view.riddenM, riddenM, 60)
+  })
+})
+
 describe('interruptions', () => {
+  it('gives up the search for a road back when paused', async () => {
+    const r = new Replay(plan(bends()))
+    await r.drive(line([0, 0], [2300, 0]))
+    r.ride.pause()
+    expect(r.requests[0]!.signal!.aborted).toBe(true)
+  })
+
   it('counts no time or distance while paused', async () => {
     const r = new Replay(plan(bends()))
     await r.drive(line([0, 0], [1000, 0]))

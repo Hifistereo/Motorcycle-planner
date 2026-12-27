@@ -1,18 +1,17 @@
 import { useRide } from '../../state/ride'
-import { usePlanner } from '../../state/store'
 import { isShaping } from '../../types'
 import { shortDistance } from './figures'
 import './ride.css'
 
 /** Shown before riding, while there is still time to read. */
 export function RideSetup() {
-  const quality = useRide((s) => s.quality)
+  const plan = useRide((s) => s.next)
   const voice = useRide((s) => s.voice)
   const muted = useRide((s) => s.muted)
-  const route = usePlanner((s) => s.route)
-  const waypoints = usePlanner((s) => s.waypoints)
   const { testVoice, setMuted, start, cancel } = useRide.getState()
-  if (!route) return null
+  if (!plan) return null
+  const { route, waypoints } = plan
+  const quality = route.navigation?.quality ?? 'none'
   const stops = waypoints.slice(1, -1).filter((w) => !isShaping(w)).length
 
   return (
