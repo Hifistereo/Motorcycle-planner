@@ -50,7 +50,7 @@ interface RideState {
   pause(): void
   resume(): void
   skipStop(): void
-  skipStart(): void
+  goToStart(wanted: boolean): void
   /** After the rider allowed the location in the browser settings. */
   retryPosition(): void
   setMuted(muted: boolean): void
@@ -265,7 +265,7 @@ export const useRide = create<RideState>((set, get) => {
 
     retryPosition() { sensors?.start() },
     skipStop() { get().ride?.skipStop() },
-    skipStart() { get().ride?.skipStart() },
+    goToStart(wanted) { get().ride?.goToStart(wanted) },
 
     setMuted(muted) {
       set({ muted })

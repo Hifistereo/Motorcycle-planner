@@ -26,6 +26,7 @@ export function RideMap({ ride, view, night }: RideMapProps) {
   const container = useRef<HTMLDivElement>(null)
   const map = useRef<maplibregl.Map>()
   const rider = useRef<maplibregl.Marker>()
+  const pin = useRef<maplibregl.Marker>()
   const [unsupported, setUnsupported] = useState(false)
   /** Counts styles that are ready: each new one starts without our lines. */
   const [styled, setStyled] = useState(0)
@@ -71,6 +72,7 @@ export function RideMap({ ride, view, night }: RideMapProps) {
       instance.remove()
       map.current = undefined
       rider.current = undefined
+      pin.current = undefined
     }
     // The ride stays the same for as long as this screen is open; the style is changed below.
   }, [ride])
@@ -89,7 +91,9 @@ export function RideMap({ ride, view, night }: RideMapProps) {
     return () => controller.abort()
   }, [night, ride])
 
-  const { position, course, progressM, connector, speed, phase } = view
+  const { course, progressM, connector, speed, phase, join } = view
+  // Where the rider is drawn. What to do next is never worked out from this.
+  const position = view.shownAt ?? view.position
   useEffect(() => {
     const instance = map.current
     if (!instance || !styled) return
@@ -106,6 +110,30 @@ export function RideMap({ ride, view, night }: RideMapProps) {
     }
     setLine(instance, 'ride-ahead', phase === 'riding' ? sliceTrack(ride.track, progressM, progressM + AHEAD_M) : [])
   }, [ride, progressM, phase, styled])
+
+  // A guess and a place that a road is known to lead to must not look alike.
+  const joinAt = join?.at
+  const joinStatus = join?.status
+  useEffect(() => {
+    const instance = map.current
+    if (!instance) return
+    if (!joinAt) {
+      pin.current?.remove()
+      pin.current = undefined
+      return
+    }
+    if (!pin.current) {
+      const element = document.createElement('div')
+      element.innerHTML = '<span></span><i></i>'
+      pin.current = new maplibregl.Marker({ element, anchor: 'bottom' }).setLngLat(lngLat(joinAt)).addTo(instance)
+    }
+    pin.current.setLngLat(lngLat(joinAt))
+    const element = pin.current.getElement()
+    element.classList.add('join')
+    element.classList.toggle('join--confirmed', joinStatus === 'confirmed')
+    element.dataset.status = joinStatus
+    element.firstElementChild!.textContent = joinStatus === 'confirmed' ? 'Join here' : 'Suggested join'
+  }, [joinAt?.[0], joinAt?.[1], joinStatus])
 
   const turnInM = view.instruction.type === 'turn' ? view.instruction.distanceM : undefined
   useEffect(() => {

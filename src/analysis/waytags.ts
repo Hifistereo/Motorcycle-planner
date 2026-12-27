@@ -110,8 +110,7 @@ export function wayTagBreakdown(segments: RouteSegment[]): WayTagBreakdown {
       breakdown.trackGrade[grade] = (breakdown.trackGrade[grade] ?? 0) + d
       breakdown.worstTrackGrade = Math.max(breakdown.worstTrackGrade, grade)
     }
-    const smoothness = seg.tags['smoothness']
-    if (smoothness && ROUGH_SMOOTHNESS.has(smoothness)) breakdown.roughMetres += d
+    if (isRough(seg.tags)) breakdown.roughMetres += d
   }
 
   return breakdown
@@ -138,6 +137,10 @@ export function roadClassOf(highway: string | undefined): RoadClass {
   }
 }
 
+export function isRough(tags: Record<string, string>): boolean {
+  return ROUGH_SMOOTHNESS.has(tags['smoothness'] ?? '')
+}
+
 export function surfaceClassOf(tags: Record<string, string>): SurfaceClass {
   const surface = tags['surface']
   if (surface) {
@@ -149,7 +152,7 @@ export function surfaceClassOf(tags: Record<string, string>): SurfaceClass {
   return tags['highway'] === 'track' ? 'unpaved' : 'unknown'
 }
 
-function trackGradeOf(tracktype: string | undefined): number {
+export function trackGradeOf(tracktype: string | undefined): number {
   const m = tracktype?.match(/^grade([1-5])$/)
   return m ? Number(m[1]) : 0
 }

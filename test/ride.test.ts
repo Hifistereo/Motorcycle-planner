@@ -392,9 +392,8 @@ describe('getting to the start', () => {
     const r = new Replay(plan(bends()))
     r.fix(place(1500, 300))
     expect(r.view.phase).toBe('approach')
-    r.ride.skipStart()
-    expect(r.view.phase).toBe('off')
-    near(r.view.progressM, 1500)
+    expect(r.view.join).toMatchObject({ status: 'suggested' })
+    near(r.view.join!.alongM, 1500, 300)
   })
 })
 

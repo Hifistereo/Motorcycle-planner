@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CRITERIA } from '../src/criteria/presets'
-import { assessConnector, isClearlyGood, maxSkipM, rejoinTargets, type RejoinRequest } from '../src/navigation/rejoin'
+import { assessConnector, isClearlyGood, maxSkipM, rejoinTargets, suggestPlace, touchesAt, type RejoinRequest } from '../src/navigation/rejoin'
 import { buildTrack } from '../src/navigation/track'
 import { line, place, routeOf } from './helpers/replay'
 
@@ -64,4 +64,74 @@ describe('judging a road back', () => {
   it('does not accept one that leaves out more than allowed', () => {
     expect(assessConnector(request(), routeOf(line([1000, 600], [6000, 600], [6000, 0], [6300, 0])))).toBeUndefined()
   })
+})
+
+describe('places on the way', () => {
+  it('counts from how far the rider has got beside the route, not from where they left it', () => {
+    const beside = request({ at: place(6000, 600), course: 90, leftAtM: 1000, besideM: 6000 })
+    expect(suggestPlace(request({ at: place(6000, 600), course: 90, leftAtM: 1000 }))).toBeLessThanOrEqual(1000 + maxSkipM(track))
+    expect(suggestPlace(beside)).toBeGreaterThan(5900)
+    // Leaving out what was ridden beside is nearly free; what comes after it is not.
+    const joined = assessConnector(beside, routeOf(line([6000, 600], [7000, 600], [7000, 0], [7300, 0])))!
+    expect(joined.skippedM).toBeCloseTo(6000, -1)
+    expect(joined.missedM).toBeCloseTo(1000, -1)
+    expect(joined.cost).toBeLessThan(1600 + 800 + 300)
+  })
+
+  it('never goes beyond a stop, however far the rider has got', () => {
+    const held = request({ at: place(6000, 600), course: 90, besideM: 6000, limitM: 3000, farthestM: 3000, reachM: 9000 })
+    for (const t of rejoinTargets(held)) expect(t).toBeLessThanOrEqual(3000)
+  })
+
+  it('stays with the place shown until another is clearly better', () => {
+    const shown = suggestPlace(request({ at: place(1500, 600), course: 0 }))
+    for (const east of [1480, 1550, 1600, 1650]) expect(suggestPlace(request({ at: place(east, 600), course: 0 }), shown)).toBe(shown)
+    expect(suggestPlace(request({ at: place(2600, 600), course: 90, besideM: 2600 }), shown)).toBeGreaterThan(2500)
+  })
+
+  it('does not lead back to the start of a ride that the rider has ridden away from', () => {
+    const away = { at: place(4000, 1500), course: 0, leftAtM: 0, reachM: 6000 }
+    expect(suggestPlace(request({ ...away, awayM: 3000 }))).toBeGreaterThan(2500)
+  })
+})
+
+describe('a road that only gets across further on', () => {
+  const over = routeOf(line([1000, 600], [3000, 600], [3000, 0], [2000, 0], [2300, 0]))
+
+  it('is noticed, so that the crossing itself can be asked for', () => {
+    expect(Math.abs(touchesAt(request(), over)! - 3000)).toBeLessThan(40)
+  })
+
+  it('is not seen where the road simply joins, or crosses without a junction', () => {
+    expect(touchesAt(request(), surfaced('asphalt'))).toBeUndefined()
+    expect(touchesAt(request(), routeOf(line([1500, 600], [1500, -600])))).toBeUndefined()
+  })
+})
+
+describe('the surface of a road back', () => {
+  const judged = (tags: Record<string, string>, criteria = {}) => {
+    const route = surfaced('asphalt')
+    return assessConnector(request({ criteria: { ...DEFAULT_CRITERIA, unpaved: 0, difficulty: 2, ...criteria } }), { ...route, segments: [{ ...route.segments[0]!, tags }] })!
+  }
+
+  it('is never taken for paved when it is not known', () => {
+    const unknown = judged({ highway: 'track' })
+    expect(unknown.connector.surface.unknownM + unknown.connector.surface.unpavedM).toBeGreaterThan(1500)
+    expect(unknown.unsuitableM).toBeGreaterThan(judged({ highway: 'tertiary', surface: 'asphalt' }).unsuitableM)
+    const none = assessConnector(request(), { ...surfaced('asphalt'), segments: [] })!
+    expect(none.connector.surface.unknownM).toBeGreaterThan(1500)
+  })
+
+  it('counts most when it is beyond the difficulty the rider chose', () => {
+    const rough = judged({ highway: 'track', surface: 'gravel', tracktype: 'grade5' })
+    expect(rough.unsuitableM).toBeGreaterThan(judged({ highway: 'tertiary', surface: 'gravel' }).unsuitableM)
+    expect(rough.connector.surface.hardM).toBeGreaterThan(1500)
+  })
+})
+
+it('asks less and less to turn round when the rider does not', () => {
+  const back = surfaced('asphalt')
+  const cost = (refused: number) => assessConnector(request({ course: 270, refused }), back)!.cost
+  expect(cost(2) - cost(0)).toBe(2 * (cost(1) - cost(0)))
+  expect(cost(1)).toBeGreaterThan(cost(0))
 })
