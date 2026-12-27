@@ -3,6 +3,7 @@ import { DIRECTIONS } from '../state/plan'
 import type { Direction } from '../types'
 import { DIFFICULTY_LABELS } from '../criteria/schema'
 import { describeSurface, unpavedRatio } from '../analysis/waytags'
+import { GenerationProgress } from './GenerationProgress'
 import { km } from './format'
 
 export function GeneratePanel() {
@@ -75,10 +76,8 @@ export function GeneratePanel() {
       )}
 
       {generation.running && (
-        <p className="hint">
-          {generation.phase === 'repairing' ? 'Repairing out-and-back sections' : generation.phase === 'adjusting' ? 'Adjusting distance' : 'Searching for loops'}.
-          {' '}{generation.done} of up to 8 route requests used. You can use a result while the search continues.
-        </p>
+        <GenerationProgress phase={generation.phase} requestsUsed={generation.done}
+          hasResults={generation.candidates.length > 0} />
       )}
 
       {generation.error && <p className="warn">{generation.error}</p>}

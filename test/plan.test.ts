@@ -13,10 +13,11 @@ import type { RouteResult } from '../src/types'
 const OLD_LINK = 'N4IgbiBcCMA0IHMqgIYBs0HsDuB5ArgC4CCAdgCYBCKAxgNZSEBO+ApvALYoAeBJF1egFko0AEwBWAAxSAvvGxQA2mIAs0KRLFTYEgGwBOVQb061AZgAcOgLTiTUgLrwayjTssTY0L+dg7oaGcQUmUQACVAakAEFBB4QDZAVgR8DgBnEEdZIA'
 const OLDEST_LINK = 'N4IgbiBcCMA0IHcoG0BMAWaAGArKrsOAbAJzolEEYDMAHAQLTSoVYC68AxitgbTrGgDqsAtGgcQAOxQgASoGpAAOYBDEPEBsgAFMlAVwC2AZxBsAvkA'
 
-const mocks = vi.hoisted(() => ({ route: vi.fn(), verifyProfileParams: vi.fn(async () => true) }))
+const mocks = vi.hoisted(() => ({ route: vi.fn(), verifyProfileParams: vi.fn(async (_req: RouteRequest) => true), capabilities: vi.fn(async () => ({})) }))
 vi.mock('../src/routing/brouter/client', () => ({ BRouterClient: class {
   route = mocks.route
   verifyProfileParams = mocks.verifyProfileParams
+  capabilities = mocks.capabilities
 } }))
 
 const line: RouteResult = { coordinates: [[24.1, 56.9], [24.2, 56.9], [24.3, 56.8]], distance: 20000, segments: [] }

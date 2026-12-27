@@ -113,3 +113,13 @@ it('never offers a loop of less than half or more than one and a half times the 
   })), { ...request, onResults: (all) => offered.push(all.length) })).rejects.toThrow('far from the target distance')
   expect(offered.every((n) => n === 0)).toBe(true)
 })
+
+it('blames the server, not the plan, when dropped requests cut a search short', async () => {
+  let calls = 0
+  const overloaded = provider(async () => {
+    if (++calls > 4) throw new RoutingError('operation killed', 'server')
+    return loop(true)
+  })
+  await expect(generateRoundTrip(overloaded, { ...request, options: { allowOutAndBack: false, maxOutAndBackM: 0 } }))
+    .rejects.toMatchObject({ kind: 'server', message: expect.stringMatching(/busy and dropped 4 of 8 requests/) as string })
+})

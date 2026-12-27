@@ -3,6 +3,7 @@ import { act, createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ClearDataPanel } from '../src/ui/ClearDataPanel'
+import { GenerationProgress } from '../src/ui/GenerationProgress'
 import { MapActions } from '../src/ui/MapActions'
 import { DraftKeptNotice, InsertStopNotice } from '../src/ui/MapNotice'
 import { MapStatus } from '../src/ui/MapStatus'
@@ -99,4 +100,17 @@ it('deletes stored data only after a second, explicit tap', async () => {
   await tap('Delete everything')
   expect(localStorage.length).toBe(0)
   expect(onCleared).toHaveBeenCalledTimes(1)
+})
+
+it('shows that a slow search is alive', () => {
+  vi.useFakeTimers()
+  try {
+    show(createElement(GenerationProgress, { phase: undefined, requestsUsed: 0, hasResults: false }))
+    expect(host.textContent).toContain('route 1 of up to 8 · 0 s')
+    act(() => { vi.advanceTimersByTime(12_000) })
+    expect(host.textContent).toContain('route 1 of up to 8 · 12 s')
+    show(createElement(GenerationProgress, { phase: 'repairing', requestsUsed: 8, hasResults: true }))
+    expect(host.textContent).toContain('route 8 of up to 8')
+    expect(host.textContent).toContain('You can use a result now')
+  } finally { vi.useRealTimers() }
 })
