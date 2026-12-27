@@ -72,6 +72,18 @@ function answer(url, { hints = true } = {}) {
       ...(hints ? { voicehints, times } : {}) } }] }
 }
 
+/**
+ * A recorded answer, slower at a low speed limit as from the real server. With
+ * the same time for every limit the app takes the server for one that ignores
+ * the rider's settings, and calculates the route a second time.
+ */
+function recorded(fixture, url) {
+  if (url.searchParams.get('profile:maxSpeed') !== '25') return fixture
+  const [feature] = fixture.features
+  const { properties } = feature
+  return { ...fixture, features: [{ ...feature, properties: { ...properties, 'total-time': String(Number(properties['total-time']) * 2) } }] }
+}
+
 /** Runs in the page before the app: a phone whose sensors the test controls. */
 function phone({ voice, storage }) {
   const world = (window.world = { watchers: new Map(), locks: 0, asked: 0, said: [], denied: false, clears: 0, position: undefined })
@@ -152,7 +164,7 @@ async function open({ voice = 'working', storage, plan = draft(STOPS), viewport 
     try { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('motorcycle-planner:draft:v1', d) } } catch { /* blocked */ }
   }, plan)
   const page = await context.newPage()
-  const seen = { gets: [], errors: [], delay: 0 }
+  const seen = { gets: [], errors: [], delay: 0, answeredAt: 0, waiting: 0 }
   page.on('pageerror', (e) => seen.errors.push(e.message))
   await page.route('**/styles/liberty*', (r) => r.fulfill({ json: style('#dfe7dd') }))
   await page.route('**/styles/dark*', (r) => r.fulfill({ json: style('#1b2430') }))
@@ -160,8 +172,11 @@ async function open({ voice = 'working', storage, plan = draft(STOPS), viewport 
     if (r.request().method() === 'POST') return r.fulfill({ json: { profileid: 'custom_nav' } })
     const url = new URL(r.request().url())
     seen.gets.push(url)
+    seen.waiting++
     if (seen.delay) await sleep(seen.delay)
-    return r.fulfill({ json: fixture ?? answer(url, { hints }) }).catch(() => {})
+    await r.fulfill({ json: fixture ? recorded(fixture, url) : answer(url, { hints }) }).catch(() => {})
+    seen.waiting--
+    seen.answeredAt = Date.now()
   })
   await page.goto(BASE, { waitUntil: 'load' })
   const app = { context, page, seen, close: async () => { assert.deepEqual(seen.errors, []); await context.close() } }
@@ -194,10 +209,11 @@ async function eventually(assertion, ms = 8000) {
 }
 const shows = (page, text) => eventually(async () => assert.match(await panel(page).innerText(), text))
 
-/** The route is there and the server check that follows the first one is done. */
+/** The route is there and the server check that follows the first one is done: nothing is asked any more. */
 async function planned({ page, seen }) {
   await button(page, 'Start navigation').first().waitFor({ timeout: 10_000 })
-  await eventually(async () => { assert.equal(await button(page, 'Start navigation').first().isEnabled(), true); assert.ok(seen.gets.length >= 1) })
+  await eventually(async () => { assert.equal(await button(page, 'Start navigation').first().isEnabled(), true); assert.ok(seen.gets.length >= 1)
+    assert.ok(!seen.waiting && Date.now() - seen.answeredAt > 400, 'the server is still being asked') })
 }
 async function start(app) {
   await planned(app)
@@ -650,7 +666,9 @@ for (const viewport of VIEWS) {
     await button(page, 'More').click()
     await page.waitForTimeout(300)
     await inView('more')
-    assert.deepEqual(await colourAt(page, map.x + 20, map.y + 20), [223, 231, 221], 'the map disappears behind the menu')
+    // The display follows the sun, so after dark it is the night map that has to be there.
+    const night = await page.locator('.ride--night').count()
+    assert.deepEqual(await colourAt(page, map.x + 20, map.y + 20), night ? [27, 36, 48] : [223, 231, 221], 'the map disappears behind the menu')
     await shoot(page, `${viewport.width}x${viewport.height}-more`)
     await app.close()
   })
