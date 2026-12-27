@@ -1,42 +1,42 @@
 import { useEffect, useState } from 'react'
 import type { GenerationPhase } from '../generate/roundTrip'
+import type { GenerationState } from '../state/store'
 
-const PHASES: Record<GenerationPhase, string> = {
+export const PHASES: Record<GenerationPhase, string> = {
   searching: 'Searching for loops',
   repairing: 'Repairing out-and-back sections',
   adjusting: 'Adjusting distance',
 }
 const MAX_REQUESTS = 8
 
-interface GenerationProgressProps {
-  phase: GenerationPhase | undefined
-  requestsUsed: number
-  hasResults: boolean
+/** Whole seconds since the search began. A slow search is only told from a frozen one by them. */
+export function useElapsed(startedAt: number | undefined): number {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return startedAt === undefined ? 0 : Math.max(0, Math.round((now - startedAt) / 1000))
 }
 
 /**
- * Shown for as long as a search runs. One answer from the public server can take
- * over ten seconds, so the seconds are counted: without them a slow search is
- * indistinguishable from a frozen one.
+ * Requests are not routes: some are retries, repairs or adjustments, and a
+ * search may stop early. So they are never shown as progress towards an end.
  */
-export function GenerationProgress({ phase = 'searching', requestsUsed, hasResults }: GenerationProgressProps) {
-  const [seconds, setSeconds] = useState(0)
-  useEffect(() => {
-    const started = Date.now()
-    const timer = setInterval(() => setSeconds(Math.round((Date.now() - started) / 1000)), 1000)
-    return () => clearInterval(timer)
-  }, [])
+export const requestsUsed = (done: number) =>
+  `${done} of at most ${MAX_REQUESTS} server requests used, including retries and adjustments`
 
+/** Beside the first suggestions, while the search for more goes on. */
+export function GenerationProgress({ generation }: { generation: GenerationState }) {
+  const seconds = useElapsed(generation.startedAt)
   return (
-    <>
+    <div className="search-more">
       <p className="progress">
-        {PHASES[phase]}: route {Math.min(requestsUsed + 1, MAX_REQUESTS)} of up to {MAX_REQUESTS} · {seconds} s
+        <span className="spinner" aria-hidden="true" /> Still searching for more · {seconds} s
       </p>
       <p className="hint">
-        {hasResults
-          ? 'You can use a result now, or wait for more.'
-          : 'The public routing server can take 10 seconds or more for each route, so a search can last over a minute.'}
+        {PHASES[generation.phase ?? 'searching']}. {requestsUsed(generation.done)}. You can use a result now.
       </p>
-    </>
+    </div>
   )
 }

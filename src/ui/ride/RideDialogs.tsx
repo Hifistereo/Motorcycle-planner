@@ -17,7 +17,7 @@ export function RideSetup() {
   return (
     <div className="ride-dialog" role="dialog" aria-modal="true" aria-labelledby="ride-setup-title">
       <div className="ride-dialog__body">
-        <h2 id="ride-setup-title">Start ride</h2>
+        <h2 id="ride-setup-title">Start navigation</h2>
         <p>{shortDistance(route.distance)}{stops ? `, ${stops} ${stops === 1 ? 'stop' : 'stops'} on the way` : ''}.</p>
         <ul>
           <li>Keep this page open and the phone unlocked in its mount. Directions stop when you switch apps or lock the screen.</li>

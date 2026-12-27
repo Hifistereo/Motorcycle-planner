@@ -130,7 +130,35 @@ async function open(viewport, touch = true, { hash = '', init, ...options } = {}
   return { context, page, seen }
 }
 
+const ACTIONS = {
+  destination: 'Add a destination', planning: 'Planning route…', choose: /^Choose route \(\d\)$/,
+  start: 'Start navigation', retry: 'Retry route calculation',
+}
+const mainAction = (page) => page.locator('.action-bar__main')
+const action = (page, name, timeout = 10_000) => page.locator('.action-bar')
+  .getByRole('button', { name: ACTIONS[name], exact: true }).waitFor({ timeout })
+/** The bar is whole, on screen, and on top of nothing the rider needs. */
+async function clearOfEverything(page, size) {
+  const bar = await page.locator('.action-bar').boundingBox()
+  assert.ok(bar.x >= 0 && bar.y >= 0 && bar.x + bar.width <= size.width + 0.5 && bar.y + bar.height <= size.height + 0.5, `bar in view: ${JSON.stringify(bar)}`)
+  const hidden = await page.evaluate(() => {
+    const bar = document.querySelector('.action-bar')
+    const b = bar.getBoundingClientRect()
+    const reached = [...bar.querySelectorAll('button')].filter((el) => {
+      const r = el.getBoundingClientRect()
+      return !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) || el.scrollWidth > el.clientWidth
+    }).map((el) => `${el.textContent} is covered or cut off`)
+    const under = [...document.querySelectorAll('.map-actions button, .map-notice, .maplibregl-ctrl, .sidebar__toggle, .sidebar__body, .sidebar__footer, .sidebar__header')]
+      .filter((el) => el.getClientRects().length && !el.contains(bar))
+      .filter((el) => { const r = el.getBoundingClientRect(); return r.x < b.right - 0.5 && r.right > b.x + 0.5 && r.y < b.bottom - 0.5 && r.bottom > b.y + 0.5 })
+      .map((el) => `${el.className} is under the bar`)
+    return [...reached, ...under]
+  })
+  assert.deepEqual(hidden, [])
+  return bar
+}
 const boxes = async (page) => ({
+  bar: await page.locator('.action-bar').boundingBox(),
   map: await page.locator('.content').boundingBox(),
   panel: await page.locator('.sidebar').boundingBox(),
 })
@@ -162,7 +190,7 @@ const names = (page) => page.locator('.waypoints__name').allTextContents()
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const routed = (page) => page.locator('.stat').first().waitFor({ state: 'attached', timeout: 10_000 })
 const showPanel = async (page) => {
-  if (await button(page, 'Show panel').isVisible()) await button(page, 'Show panel').tap()
+  if (await button(page, 'Show panel').isVisible()) await button(page, 'Show panel').click()
 }
 /** Playwright's own settle time: the camera moves for 0.6 s after a plan loads. */
 const cameraStill = (page) => page.waitForTimeout(900)
@@ -214,10 +242,11 @@ try {
     check(`${label(size)}: map and panel share the screen, panel scrolls alone`, noMap, async () => {
       const { context, page } = await open(size)
       try {
-        const { map, panel } = await boxes(page)
+        const { map, panel, bar } = await boxes(page)
         near(map.width, size.width, 'map width')
-        near(map.height + panel.height, size.height, 'map plus panel height')
+        near(map.height + panel.height + bar.height, size.height, 'map, panel and action bar height')
         near(panel.y, map.height, 'panel sits below the map')
+        near(bar.y, map.height + panel.height, 'action bar sits below the panel')
         assert.ok(map.height >= size.height * 0.4, 'map keeps at least 40% of the height')
         const scroll = await page.evaluate(() => ({
           pageWidth: document.documentElement.scrollWidth,
@@ -236,9 +265,9 @@ try {
       const { context, page } = await open(size)
       try {
         await page.getByRole('button', { name: 'Hide panel', exact: true }).tap()
-        const { map } = await boxes(page)
+        const { map, bar } = await boxes(page)
         near(map.width, size.width, 'map width')
-        near(map.height, size.height, 'map height')
+        near(map.height + bar.height, size.height, 'map and action bar height')
         await shoot(page, `${label(size)}-closed`)
         await page.getByRole('button', { name: 'Show panel', exact: true }).tap()
         assert.ok(await page.getByRole('heading', { name: 'Motorcycle Planner' }).isVisible())
@@ -249,9 +278,10 @@ try {
     check(`${label(size)}: sideways, map and panel sit side by side`, noMap, async () => {
       const { context, page } = await open(size)
       try {
-        const { map, panel } = await boxes(page)
-        near(map.height, size.height, 'map height')
-        near(panel.height, size.height, 'panel height')
+        const { map, panel, bar } = await boxes(page)
+        near(map.height + bar.height, size.height, 'map and action bar height')
+        near(panel.height, map.height, 'panel height')
+        assert.ok(bar.height <= 60, 'the action bar leaves room for the map')
         near(map.x, panel.width, 'map starts where the panel ends')
         assert.ok(map.width >= size.width * 0.5, 'map keeps at least half the width')
         await shoot(page, `${label(size)}-open`)
@@ -325,6 +355,200 @@ try {
         await page.waitForFunction(() => document.querySelectorAll('.waypoints li').length === 1, null, { timeout: 5000 })
       } finally { await context.close() }
     })
+
+  // --- planning: what to do next, and that something is happening ------------------
+  const BAR_SIZES = [{ width: 360, height: 640 }, ...PHONES, ...SIDEWAYS, DESKTOP]
+  for (const size of BAR_SIZES) for (const panelOpen of [true, false]) {
+    check(`${label(size)}, panel ${panelOpen ? 'open' : 'closed'}: every next step is shown in the same clear place`, noMap, async () => {
+      const phone = size !== DESKTOP
+      const { context, page, seen } = await open(size, phone)
+      const press = (target) => phone ? target.tap() : target.click()
+      const name = `${label(size)}-${panelOpen ? 'open' : 'closed'}`
+      const places = []
+      const heights = []
+      const look = async (stage) => {
+        await action(page, stage)
+        const bar = await clearOfEverything(page, size)
+        if (stage !== 'retry') heights.push(bar.height)
+        const box = await mainAction(page).boundingBox()
+        assert.ok(box.height >= 44)
+        // A failure adds its reason above; the button itself stays where it was.
+        places.push([stage, box.x, box.y + box.height, box.width])
+        if (['360x640', '390x844', '844x390', '1280x800'].includes(label(size))) await shoot(page, `${name}-${stage}`)
+        return bar
+      }
+      try {
+        await page.waitForTimeout(500)
+        if (!panelOpen) await press(button(page, 'Hide panel'))
+        await look('destination')
+        seen.delay = 1500
+        await page.evaluate((hash) => { location.hash = hash }, link(RIGA))
+        // Opening a link closes the panel on a phone.
+        if (phone && panelOpen) await press(button(page, 'Show panel'))
+        await page.locator('.map-planning').waitFor()
+        await look('planning')
+        await look('start')
+        await page.locator('.map-planning').waitFor({ state: 'detached' })
+        assert.equal(await page.locator('.sidebar').isVisible(), panelOpen)
+
+        seen.delay = 0
+        seen.mode = 'fail'
+        await showPanel(page)
+        await button(page, 'Touring').click()
+        await action(page, 'retry')
+        if (!panelOpen) await press(button(page, 'Hide panel'))
+        await look('retry')
+        assert.ok(await page.locator('.action-bar').getByRole('alert').isVisible())
+        seen.mode = 'ok'
+        await press(mainAction(page))
+        await look('start')
+
+        await showPanel(page)
+        await button(page, 'Generate round trip').click()
+        await action(page, 'choose')
+        await button(page, 'Generate round trip').waitFor()
+        if (!panelOpen) await press(button(page, 'Hide panel'))
+        await look('choose')
+        await press(mainAction(page))
+        const use = await button(page, 'Use').first().boundingBox()
+        const list = await page.locator('.sidebar__body').boundingBox()
+        assert.ok(use.y >= list.y && use.y + use.height <= list.y + list.height, 'the first suggestion is in view')
+        if (!panelOpen) await press(button(page, 'Hide panel'))
+
+        for (const [stage, ...place] of places) place.forEach((v, i) => near(v, places[0][i + 1], `${stage} in the same place`))
+        // A bar that grows and shrinks would shift the map under the finger.
+        assert.equal(new Set(heights).size, 1, `one height for all: ${heights}`)
+        assert.deepEqual(seen.errors, [])
+      } finally { await context.close() }
+    })
+  }
+  check('a slow route shows a card that lets the next point through', noMap, async () => {
+    const { context, page, seen } = await open(PHONES[1])
+    try {
+      await page.waitForTimeout(500)
+      await page.touchscreen.tap(120, 100)
+      await page.waitForTimeout(400)
+      seen.delay = 2500
+      await page.touchscreen.tap(260, 300)
+      await page.locator('.map-planning').waitFor()
+      const card = await page.locator('.map-planning').boundingBox()
+      await page.touchscreen.tap(card.x + card.width / 2, card.y + card.height / 2)
+      await eventually(async () => assert.equal(await points(page), 3))
+      await routed(page)
+      await eventually(async () => assert.equal(await page.locator('.map-planning').count(), 0))
+    } finally { await context.close() }
+  })
+  check('the card waits, so that quick answers cause no flash', noMap, async () => {
+    const { context, page } = await open(PHONES[1], true, { init: `
+      let edited = 0
+      window.waits = []
+      new MutationObserver((changes) => {
+        for (const node of changes.flatMap((c) => [...c.addedNodes])) {
+          if (node.matches?.('.waypoints li') || node.querySelector?.('.waypoints li')) edited = performance.now()
+          if (node.matches?.('.map-planning')) window.waits.push(performance.now() - edited)
+        }
+      }).observe(document, { childList: true, subtree: true })` })
+    try {
+      await page.waitForTimeout(500)
+      await page.touchscreen.tap(120, 100)
+      await page.waitForTimeout(400)
+      await page.touchscreen.tap(260, 300)
+      await action(page, 'start')
+      await page.waitForTimeout(600)
+      // A busy test machine may answer late, but the card must never come early.
+      const waits = await page.evaluate(() => window.waits)
+      assert.ok(waits.every((ms) => ms >= 440), `the card came after ${waits} ms`)
+    } finally { await context.close() }
+  })
+  for (const size of [PHONES[0], ...SIDEWAYS, DESKTOP]) {
+    check(`${label(size)}: a loop search covers the screen until its first result, then never moves the page`, noMap, async () => {
+      const { context, page, seen } = await open(size, size !== DESKTOP, { hash: link(RIGA) })
+      const scrolled = () => page.locator('.sidebar__body').evaluate((el) => el.scrollTop)
+      try {
+        await action(page, 'start')
+        await showPanel(page)
+        seen.delay = 900
+        await button(page, 'Generate round trip').click()
+        const overlay = page.getByRole('dialog', { name: 'Planning your route' })
+        await overlay.waitFor({ timeout: 1000 })
+        const box = await page.locator('.planning').boundingBox()
+        assert.deepEqual([box.x, box.y, box.width, box.height], [0, 0, size.width, size.height])
+        const cancel = await button(page, 'Cancel generation').boundingBox()
+        assert.ok(cancel.y >= 0 && cancel.y + cancel.height <= size.height, 'Cancel is in view')
+        assert.match(await overlay.innerText(), /Searching for loops…[\s\S]*server requests used, including retries/)
+        await page.waitForTimeout(300)
+        await shoot(page, `${label(size)}-search`)
+
+        await page.locator('.candidates li').first().waitFor()
+        await eventually(async () => assert.equal(await overlay.count(), 0))
+        assert.ok(await page.getByText('Still searching for more', { exact: false }).first().isVisible())
+        const use = await button(page, 'Use').first().boundingBox()
+        const list = await page.locator('.sidebar__body').boundingBox()
+        assert.ok(use.y >= list.y && use.y + use.height <= list.y + list.height, 'the first suggestion is in view')
+        await shoot(page, `${label(size)}-search-first`)
+        const reading = await scrolled()
+        assert.ok(reading > 0)
+        await page.locator('.sidebar__body').evaluate((el) => { el.scrollTop = 40 })
+        await button(page, 'Generate round trip').waitFor({ timeout: 15_000 })
+        await page.waitForTimeout(200)
+        assert.equal(await scrolled(), 40, 'the end of the search does not scroll')
+        assert.equal(await page.locator('.search-more').count(), 0)
+        assert.deepEqual(seen.errors, [])
+      } finally { await context.close() }
+    })
+  }
+  check('Cancel closes the search at once, restores the route, and late answers change nothing', noMap, async () => {
+    const { context, page, seen } = await open(PHONES[1], true, { hash: link(RIGA) })
+    try {
+      await action(page, 'start')
+      const before = await mainAction(page).innerText()
+      await showPanel(page)
+      seen.delay = 1500
+      await button(page, 'Generate round trip').click()
+      await button(page, 'Cancel generation').tap()
+      await eventually(async () => assert.equal(await page.locator('.planning').count(), 0))
+      await action(page, 'start', 500)
+      const asked = seen.gets.length
+      await page.waitForTimeout(2200)
+      assert.equal(await page.locator('.candidates li').count(), 0)
+      assert.equal(await mainAction(page).innerText(), before)
+      assert.equal(seen.gets.length, asked, 'nothing more is asked of the server')
+      await mainAction(page).tap()
+      await page.getByRole('heading', { name: 'Start navigation' }).waitFor()
+      await shoot(page, 'start-navigation')
+      await button(page, 'Not now').tap()
+      await action(page, 'start')
+    } finally { await context.close() }
+  })
+  check('a search that finds nothing gives way to the reason', noMap, async () => {
+    const { context, page, seen } = await open(PHONES[0], true, { hash: link(RIGA) })
+    try {
+      await action(page, 'start')
+      await showPanel(page)
+      seen.mode = 'fail'
+      await button(page, 'Generate round trip').click()
+      const reason = page.locator('#round-trip-results .warn')
+      await reason.waitFor({ timeout: 15_000 })
+      await eventually(async () => assert.equal(await page.locator('.planning').count(), 0))
+      const box = await reason.boundingBox()
+      const list = await page.locator('.sidebar__body').boundingBox()
+      assert.ok(box.y >= list.y && box.y + box.height <= list.y + list.height, 'the reason is in view')
+      const again = await button(page, 'Generate round trip').boundingBox()
+      assert.ok(again.y >= list.y && again.y + again.height <= box.y, 'and so is the button to try again')
+      await action(page, 'start')
+    } finally { await context.close() }
+  })
+  check('with reduced motion nothing moves, but the seconds still count', noMap, async () => {
+    const { context, page, seen } = await open(PHONES[1], true, { hash: link(RIGA), reducedMotion: 'reduce' })
+    try {
+      await action(page, 'start')
+      await showPanel(page)
+      seen.delay = 4000
+      await button(page, 'Generate round trip').click()
+      await page.getByText('2 s so far').waitFor({ timeout: 5000 })
+      assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length), 0)
+    } finally { await context.close() }
+  })
 
   // --- sharing ---------------------------------------------------------------
   check('a shared route opens in a clean browser with the same stops and criteria', noMap, async () => {
@@ -451,11 +675,11 @@ try {
       seen.mode = 'fail'
       // The same tab: opening a link here must work without a reload.
       await page.evaluate((hash) => { location.hash = hash }, link(RIGA))
-      await button(page, 'Retry').first().waitFor()
+      await button(page, 'Retry route calculation').waitFor()
       assert.equal(await page.getByText('damaged or incomplete').count(), 0)
       await shoot(page, 'routing-failed')
       seen.mode = 'ok'
-      await button(page, 'Retry').first().tap()
+      await button(page, 'Retry route calculation').tap()
       await routed(page)
       await showPanel(page)
       assert.deepEqual(await names(page), ['Rīga', 'Ķegums', 'Līgatne'])
@@ -507,12 +731,17 @@ try {
     } finally { await context.close() }
   })
   check('stored data can be cleared and stays cleared', noMap, async () => {
-    const { context, page } = await open(PHONES[1], true, { hash: link(RIGA) })
+    const { context, page, seen } = await open(PHONES[1], true, { hash: link(RIGA) })
     try {
       await routed(page)
       await showPanel(page)
       await button(page, 'Save').tap()
       await eventually(async () => assert.equal(await page.locator('.saved li').count(), 1))
+      await cameraStill(page)
+      // The reason of a failure makes the action bar higher, so clearing resizes the map.
+      seen.mode = 'fail'
+      await button(page, 'Touring').click()
+      await action(page, 'retry')
       await button(page, 'Clear stored data').tap()
       await button(page, 'Delete everything').tap()
       await page.getByText('Stored data cleared.').waitFor()

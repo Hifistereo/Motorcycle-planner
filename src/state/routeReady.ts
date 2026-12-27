@@ -1,7 +1,7 @@
 import type { GenerationState } from './store'
 import type { RouteResult, Waypoint } from '../types'
 
-interface PlanState {
+export interface PlanState {
   waypoints: Waypoint[]
   route: RouteResult | undefined
   routing: boolean

@@ -22,6 +22,8 @@ const ROUTE_DEBOUNCE_MS = 350
 
 export interface GenerationState {
   phase?: GenerationPhase
+  /** When the search under way began. */
+  startedAt?: number
   running: boolean
   done: number
   total: number
@@ -352,7 +354,10 @@ export const usePlanner = create<PlannerState>((set, get) => {
       inFlight?.abort()
       const controller = new AbortController()
       generationAbort = controller
-      set({ routing: false, generation: { running: true, done: 0, total: 0, candidates: [] } })
+      // A line that was still being recalculated is not this plan's route, and
+      // must not pass for it if the search is cancelled.
+      if (get().routing) set({ route: undefined, routeBacktracking: undefined, analysis: undefined })
+      set({ routing: false, generation: { running: true, startedAt: Date.now(), done: 0, total: 0, candidates: [] } })
 
       try {
         const candidates = await generateRoundTrip(provider, {

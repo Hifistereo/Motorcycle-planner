@@ -85,7 +85,8 @@ page.on('pageerror', (e) => errors.push('pageerror: ' + e.message))
 const requests = []
 await page.route('**/styles/liberty*', (r) =>
   r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MINIMAL_STYLE) }))
-await page.route('**/brouter**', (r) => {
+let delay = 0
+await page.route('**/brouter**', async (r) => {
   const req = r.request()
   requests.push(`${req.method()} ${req.url()}`)
   if (req.method() === 'POST') {
@@ -121,7 +122,9 @@ await page.route('**/brouter**', (r) => {
   body.features[0].properties['total-time'] = String(
     Math.round(Number(body.features[0].properties['track-length']) / (maxSpeed / 3.6)),
   )
-  return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+  if (delay) await sleep(delay)
+  // A cancelled request is already gone.
+  return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => {})
 })
 
 await page.goto(BASE, { waitUntil: 'domcontentloaded' })
@@ -220,7 +223,9 @@ await page.setViewportSize({ width: 390, height: 844 })
 await page.getByRole('button', { name: 'Hide panel', exact: true }).click()
 await page.waitForTimeout(300)
 const mapBox = await page.locator('.map').boundingBox()
-assert.ok(mapBox && mapBox.height >= 800, 'Collapsed mobile map must fill the viewport')
+const barBox = await page.locator('.action-bar').boundingBox()
+assert.ok(mapBox && barBox && mapBox.y === 0 && Math.abs(mapBox.height + barBox.height - 844) <= 1 && barBox.height <= 72,
+  'Collapsed mobile map must fill the viewport above the action bar')
 await page.screenshot({ path: 'output/playwright/mobile.png' })
 await page.getByRole('button', { name: 'Show panel', exact: true }).click()
 assert.ok(await page.getByRole('heading', { name: 'Motorcycle Planner' }).isVisible())
@@ -235,9 +240,12 @@ const storedOptions = await page.evaluate(() => JSON.parse(localStorage.getItem(
 assert.deepEqual(storedOptions, { allowOutAndBack: true, maxOutAndBackM: 12500 })
 
 // Cancellation must leave no candidate results or stuck progress indicator.
+delay = 3000
 await page.getByRole('slider', { name: /Target distance/ }).press('ArrowRight')
 await page.getByRole('button', { name: /Generate round trip/ }).click()
 await page.getByRole('button', { name: 'Cancel generation', exact: true }).click()
+assert.equal(await page.locator('.planning').count(), 0)
+delay = 0
 assert.equal(await page.locator('.candidates li').count(), 0)
 assert.ok(await page.getByRole('button', { name: /Generate round trip/ }).isEnabled())
 console.log('ERRORS:', errors)

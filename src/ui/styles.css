@@ -312,7 +312,7 @@ button.link {
 
 /* --- over the map --- */
 
-.map-status, .map-actions, .map-notice {
+.map-actions, .map-notice {
   position: absolute;
   z-index: 5;
   display: flex;
@@ -320,30 +320,126 @@ button.link {
   align-items: center;
   gap: 8px;
 }
-.map-status > *, .map-actions > *, .map-notice {
+.map-actions > *, .map-notice {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
 }
-.map-status {
+/* Neither the planner's nor the map's own controls lie under it, and taps pass through. */
+.map-planning {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: min(230px, calc(100% - 132px));
+  padding: 14px 18px;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+.map-planning strong { display: flex; align-items: center; gap: 10px; font-size: 16px; white-space: nowrap; }
+.map-planning .spinner { width: 20px; height: 20px; border-width: 3px; }
+.map-planning > span { color: var(--muted); font-size: 13px; }
+/* A message with buttons takes the upper part of a small map. */
+.map-notice ~ .map-planning { top: auto; bottom: calc(48px + env(safe-area-inset-bottom)); transform: translateX(-50%); }
+
+/* --- the next step --- */
+
+.action-bar { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+.action-bar__error { flex: 1 1 100%; margin: 0; color: #ff8080; font-size: 13px; }
+.action-bar button { min-height: 52px; padding: 4px 8px; border-radius: 10px; }
+.action-bar__panel { flex: 0 0 104px; font-weight: 600; }
+.action-bar__main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.25;
+}
+.action-bar__main strong { display: flex; align-items: center; gap: 9px; font-size: 16px; }
+.action-bar__main span:not(.spinner) { font-size: 12px; font-variant-numeric: tabular-nums; }
+.action-bar__main--start, .action-bar__main--choose { background: var(--accent); border-color: var(--accent); color: #10161c; }
+.action-bar__main--retry { border-color: #ff8080; }
+.action-bar__main[aria-disabled='true'] { cursor: default; }
+.action-bar--sidebar { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+/* Below, so that the button stays where it is. */
+.action-bar--sidebar .action-bar__error { order: 1; }
+.action-bar--floating {
+  position: absolute;
+  z-index: 5;
   left: calc(12px + env(safe-area-inset-left));
-  right: calc(12px + env(safe-area-inset-right));
   /* Clear of the scale bar and the attribution. */
   bottom: calc(44px + env(safe-area-inset-bottom));
+  width: min(420px, calc(100% - 24px));
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
 }
-.map-status__open { font-weight: 600; }
-.map-status > .map-status__ride { background: var(--accent); border-color: var(--accent); color: #10161c; font-weight: 700; }
-.map-status__text { padding: 10px 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.map-status__text:empty { display: none; }
-.map-status__error {
-  flex: 1 1 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
-  color: #ff8080;
+.action-bar--bottom {
+  padding: 8px calc(12px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  background: var(--panel);
+  border-top: 1px solid var(--line);
 }
+
+/* --- a loop search with nothing to show yet --- */
+
+.planning {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  overflow-y: auto;
+  padding: calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right))
+    calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  background: rgba(8, 12, 16, 0.72);
+}
+.planning__body {
+  margin: auto;
+  width: 100%;
+  max-width: 400px;
+  padding: 22px 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  text-align: center;
+}
+.planning__road { width: 150px; height: 84px; }
+.planning__road path { fill: none; stroke: var(--line); stroke-width: 13; stroke-linecap: round; }
+.planning__road .planning__dash { stroke: var(--accent); stroke-width: 4; stroke-dasharray: 12 12; animation: ride-on 0.9s linear infinite; }
+@keyframes ride-on { to { stroke-dashoffset: -24; } }
+.planning h2 { margin: 8px 0 4px; font-size: 22px; }
+.planning p { margin: 0; }
+.planning__phase { font-size: 16px; }
+.planning__track { height: 6px; margin: 16px 0 12px; overflow: hidden; border-radius: 3px; background: var(--line); }
+.planning__track span { display: block; width: 35%; height: 100%; border-radius: 3px; background: var(--accent); animation: to-and-fro 1.6s ease-in-out infinite alternate; }
+@keyframes to-and-fro { from { transform: translateX(-20%); } to { transform: translateX(206%); } }
+.planning__facts { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.planning__facts strong { color: var(--text); font-size: 15px; }
+.planning .hint { margin-top: 8px; }
+.planning button { width: 100%; min-height: 48px; margin-top: 16px; font-size: 16px; font-weight: 600; }
+
+.search-more { margin-top: 12px; }
+.search-more .spinner { display: inline-block; vertical-align: -1px; }
+#round-trip-results { outline: none; }
+#round-trip-results, #generate-round-trip { scroll-margin: 12px; }
+
+/* The words and the counted seconds still show that work goes on. */
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .planning__road .planning__dash, .planning__track span { animation: none; }
+  .planning__track span { width: 100%; opacity: 0.45; }
+}
+
 .map-actions {
   top: calc(12px + env(safe-area-inset-top));
   /* Clear of the panel toggle on the left. */
@@ -400,9 +496,9 @@ button.link {
 @media (max-width: 720px) {
   .app, .app--collapsed {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 45fr) minmax(0, 55fr);
+    grid-template-rows: minmax(0, 45fr) minmax(0, 55fr) auto;
   }
-  .app--collapsed { grid-template-rows: minmax(0, 1fr); }
+  .app--collapsed { grid-template-rows: minmax(0, 1fr) auto; }
   .content { grid-row: 1; }
   .sidebar { grid-row: 2; padding-top: 0; border-right: none; border-top: 1px solid var(--line); }
 }
@@ -412,9 +508,23 @@ button.link {
 @media (max-width: 960px) and (max-height: 500px) and (orientation: landscape) {
   .app {
     grid-template-columns: minmax(260px, 42%) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
   }
-  .app--collapsed { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .app--collapsed { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   .sidebar { grid-row: 1; border-top: none; border-right: 1px solid var(--line); }
-  .sidebar__footer { padding-top: 4px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); }
+  .action-bar--bottom { grid-column: 1 / -1; padding-top: 5px; padding-bottom: calc(5px + env(safe-area-inset-bottom)); }
+  .action-bar--bottom button { min-height: 46px; }
+  .planning__body { max-width: 520px; padding: 12px 20px; }
+  .planning__road { display: none; }
+  .planning__track { margin: 10px 0 8px; }
+  .planning button { margin-top: 10px; }
+}
+
+/* --- both: the action bar holds the panel button and the lower screen edge --- */
+
+@media (max-width: 720px), (max-width: 960px) and (max-height: 500px) and (orientation: landscape) {
+  .map-actions { left: calc(12px + env(safe-area-inset-left)); }
+  .sidebar__footer { padding-bottom: 6px; }
+  .map-notice ~ .map-planning { bottom: 48px; }
+  .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: 0; }
 }

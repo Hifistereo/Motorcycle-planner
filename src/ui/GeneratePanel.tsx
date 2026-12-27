@@ -62,6 +62,7 @@ export function GeneratePanel() {
       </label>}
       <button
         type="button"
+        id="generate-round-trip"
         className="primary"
         disabled={!hasStart || generation.running}
         onClick={() => void generate({ targetDistanceM: targetKm * 1000, direction })}
@@ -71,50 +72,45 @@ export function GeneratePanel() {
 
       {!hasStart && <p className="hint">Tap the map to set where the loop starts.</p>}
 
-      {generation.running && (
-        <button type="button" className="link" onClick={dismiss}>Cancel generation</button>
-      )}
+      <div id="round-trip-results" tabIndex={-1} aria-label="Suggested routes" role="group">
+        {generation.error && <p className="warn">{generation.error}</p>}
 
-      {generation.running && (
-        <GenerationProgress phase={generation.phase} requestsUsed={generation.done}
-          hasResults={generation.candidates.length > 0} />
-      )}
-
-      {generation.error && <p className="warn">{generation.error}</p>}
-
-      {generation.candidates.length > 0 && (
-        <>
-          <ul className="candidates">
-            {generation.candidates.map((c, i) => (
-              <li key={c.id}>
-                <span className={`candidates__swatch candidates__swatch--${i}`} />
-                <div className="candidates__body">
-                  <strong>
-                    {km(c.analysis.distance)} · {c.skeleton}
-                  </strong>
-                  <span>
-                    twistiness {c.analysis.curvature.twistiness} ·{' '}
-                    {DIFFICULTY_LABELS[c.analysis.difficulty.level]} ·{' '}
-                    {km(c.backtracking.totalM)} out-and-back (estimated) ·{' '}
-                    {c.distanceDeviation >= 0 ? '+' : ''}{Math.round(c.distanceDeviation * 100)}% from target
-                    {describeSurface(c.analysis.tags) && ` · ${describeSurface(c.analysis.tags)}`}
-                  </span>
-                  {unpavedRatio(c.analysis.tags) * 100 > unpavedWanted + 10 && (
-                    <span className="warn">More unpaved road than you asked for</span>
-                  )}
-                  {Math.abs(c.distanceDeviation) > 0.15 && <span className="warn">Outside ±15% of target distance</span>}
-                </div>
-                <button type="button" disabled={!c.withinOutAndBackLimit} onClick={() => accept(c.id)}>
-                  Use
-                </button>
-              </li>
-            ))}
-          </ul>
-          <button type="button" className="link" onClick={dismiss}>
-            Discard suggestions
-          </button>
-        </>
-      )}
+        {generation.candidates.length > 0 && (
+          <>
+            <ul className="candidates">
+              {generation.candidates.map((c, i) => (
+                <li key={c.id}>
+                  <span className={`candidates__swatch candidates__swatch--${i}`} />
+                  <div className="candidates__body">
+                    <strong>
+                      {km(c.analysis.distance)} · {c.skeleton}
+                    </strong>
+                    <span>
+                      twistiness {c.analysis.curvature.twistiness} ·{' '}
+                      {DIFFICULTY_LABELS[c.analysis.difficulty.level]} ·{' '}
+                      {km(c.backtracking.totalM)} out-and-back (estimated) ·{' '}
+                      {c.distanceDeviation >= 0 ? '+' : ''}{Math.round(c.distanceDeviation * 100)}% from target
+                      {describeSurface(c.analysis.tags) && ` · ${describeSurface(c.analysis.tags)}`}
+                    </span>
+                    {unpavedRatio(c.analysis.tags) * 100 > unpavedWanted + 10 && (
+                      <span className="warn">More unpaved road than you asked for</span>
+                    )}
+                    {Math.abs(c.distanceDeviation) > 0.15 && <span className="warn">Outside ±15% of target distance</span>}
+                  </div>
+                  <button type="button" disabled={!c.withinOutAndBackLimit} onClick={() => accept(c.id)}>
+                    Use
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button type="button" className="link" onClick={dismiss}>
+              Discard suggestions
+            </button>
+            {/* Last, so that nothing moves under a finger when the search ends. */}
+            {generation.running && <GenerationProgress generation={generation} />}
+          </>
+        )}
+      </div>
     </section>
   )
 }
