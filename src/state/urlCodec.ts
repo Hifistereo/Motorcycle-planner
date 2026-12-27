@@ -2,7 +2,7 @@ import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from
 import type { RouteCriteria } from '../criteria/schema'
 import { parseCriteria } from '../criteria/validate'
 import { isValidLonLat } from '../analysis/geo'
-import type { Waypoint } from '../types'
+import { isShaping, type Waypoint } from '../types'
 import { normaliseOptions, type RoundTripOptions } from '../generate/options'
 import { DIRECTIONS, isHeading, isTargetDistance, type LoopRequest } from './plan'
 
@@ -23,6 +23,8 @@ interface Payload {
   l?: [number, number]
   /** Departure heading in whole degrees, which is all BRouter is sent. */
   h?: number
+  /** Indices of shaping points. Links without it hold only stops, as they always did. */
+  s?: number[]
 }
 
 /** The parts of a plan that older links do not carry. */
@@ -70,6 +72,8 @@ export function encodeState(
     payload.l = [Math.round(targetDistanceM), DIRECTIONS.indexOf(direction)]
   }
   if (heading !== undefined) payload.h = Math.round(heading)
+  const shaping = waypoints.flatMap((p, i) => (isShaping(p) ? [i] : []))
+  if (shaping.length) payload.s = shaping
 
   return compressToEncodedURIComponent(JSON.stringify(payload))
 }
@@ -86,6 +90,7 @@ export function decodeState(
     // Checked before summing: adding a string would turn the total into text.
     if (!payload.w.every((v) => Number.isFinite(v))) return undefined
     const names = Array.isArray(payload.n) ? payload.n : []
+    const shaping = new Set(Array.isArray(payload.s) ? payload.s : [])
 
     const waypoints: Waypoint[] = []
     let lon = 0
@@ -100,6 +105,7 @@ export function decodeState(
         lon: lon / SCALE,
         lat: lat / SCALE,
         ...(typeof name === 'string' && name ? { name } : {}),
+        ...(shaping.has(i / 2) ? { role: 'shaping' as const } : {}),
       })
     }
 

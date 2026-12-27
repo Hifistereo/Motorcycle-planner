@@ -5,7 +5,7 @@ import type { RouteCriteria } from '../criteria/schema'
 import { BRouterClient } from '../routing/brouter/client'
 import { RoutingError } from '../routing/provider'
 import { generateRoundTrip, type RoundTripCandidate } from '../generate/roundTrip'
-import type { Direction, RouteResult, Waypoint } from '../types'
+import type { Direction, RouteResult, Waypoint, WaypointRole } from '../types'
 import { decodeState, encodeState } from './urlCodec'
 import { loadSavedRoutes, persistSavedRoutes, type SavedRoute } from './storage'
 import { clearDraft, loadDraft, saveDraft } from './draft'
@@ -93,6 +93,8 @@ interface PlannerState extends LoopRequest {
   moveWaypoint(id: string, lon: number, lat: number): void
   removeWaypoint(id: string): void
   reorderWaypoints(from: number, to: number): void
+  /** Says whether a point must be visited. The route passes it either way, so it stays as it is. */
+  setWaypointRole(id: string, role: WaypointRole): void
   clearWaypoints(): void
   setWaypoints(waypoints: Waypoint[]): void
 
@@ -191,10 +193,12 @@ export const usePlanner = create<PlannerState>((set, get) => {
     }
   }
 
+  /** Names follow the order. A ride has to start and finish somewhere, so its ends are stops. */
   const renameSequentially = (waypoints: Waypoint[]): Waypoint[] =>
-    waypoints.map((w, i) => ({
+    waypoints.map(({ role, ...w }, i) => ({
       ...w,
       name: w.name && !isDefaultName(w.name) ? w.name : defaultWaypointName(i, waypoints.length),
+      ...(role === 'shaping' && i > 0 && i < waypoints.length - 1 ? { role } : {}),
     }))
 
   /** Editing the points makes a loop's heading meaningless, so only a stored loop passes one. */
@@ -299,6 +303,11 @@ export const usePlanner = create<PlannerState>((set, get) => {
       if (!moved) return
       next.splice(to, 0, moved)
       commit(next)
+    },
+
+    setWaypointRole(id, role) {
+      set({ waypoints: renameSequentially(get().waypoints.map((w) => (w.id === id ? { ...w, role } : w))) })
+      keepPlan()
     },
 
     clearWaypoints() {

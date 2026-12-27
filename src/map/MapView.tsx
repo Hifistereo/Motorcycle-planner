@@ -3,7 +3,7 @@ import type { FeatureCollection } from 'geojson'
 import maplibregl, { type LngLatLike, type MapMouseEvent } from 'maplibre-gl'
 import { usePlanner } from '../state/store'
 import { legIndexAt } from './legIndex'
-import type { Position } from '../types'
+import { isShaping, type Position } from '../types'
 import { intervalLines } from '../generate/backtracking'
 import { loadViewport, saveViewport } from '../state/preferences'
 import { MapActions } from '../ui/MapActions'
@@ -176,7 +176,7 @@ export function MapView() {
 
     waypoints.forEach((w, i) => {
       seen.add(w.id)
-      const colour = i === 0 ? '#2a9d8f' : i === waypoints.length - 1 ? '#e63946' : '#457b9d'
+      const colour = i === 0 ? '#2a9d8f' : i === waypoints.length - 1 ? '#e63946' : isShaping(w) ? '#8d99ae' : '#457b9d'
       let marker = live.get(w.id)
       // Colour shows the point's role, which changes as points are added or
       // reordered. MapLibre cannot recolour a marker, so it gets a new one.

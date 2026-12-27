@@ -102,7 +102,9 @@ export function parseGpx(xml: string): ParsedGpx {
     waypoints = toWaypoints(doc.querySelectorAll('wpt'))
     const ours = doc.documentElement.getAttribute('creator') === CREATOR
     if (track.length >= 2 && !(ours && waypoints.length >= 2) && !matchesTrack(waypoints, track)) {
-      waypoints = thin(track, MAX_TRACK_POINTS).map((p, i) => ({ id: `gpx-t${i}`, lon: p[0], lat: p[1] }))
+      // Picked from the line by us, so between the ends they only hold its shape.
+      waypoints = thin(track, MAX_TRACK_POINTS).map((p, i, all) => ({ id: `gpx-t${i}`, lon: p[0], lat: p[1],
+        ...(i > 0 && i < all.length - 1 ? { role: 'shaping' as const } : {}) }))
     }
   }
   const listed = waypoints.length

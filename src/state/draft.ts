@@ -35,6 +35,7 @@ export function loadDraft(): Plan | undefined {
       lon: w.lon as number,
       lat: w.lat as number,
       ...(typeof w.name === 'string' && w.name ? { name: w.name } : {}),
+      ...(w.role === 'shaping' ? { role: w.role } : {}),
     })
   }
 

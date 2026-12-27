@@ -57,7 +57,7 @@ export function seedWaypoints(start: { lon: number; lat: number }, seed: Seed): 
   const vias = seed.skeleton.points.map((point, i) => {
     const polar = toPolar(point, seed.scale, seed.rotation)
     const [lon, lat] = destination([start.lon, start.lat], polar.bearing, polar.distance)
-    return { id: `${seed.id}-v${i}`, lon, lat, name: `Via ${i + 1}` }
+    return { id: `${seed.id}-v${i}`, lon, lat, name: `Via ${i + 1}`, role: 'shaping' as const }
   })
   return [{ id: `${seed.id}-start`, ...start, name: 'Start' }, ...vias, { id: `${seed.id}-end`, ...start, name: 'Finish' }]
 }
