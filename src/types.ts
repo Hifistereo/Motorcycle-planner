@@ -1,3 +1,5 @@
+import type { NavigationData } from './navigation/turns'
+
 /** [lon, lat] or [lon, lat, elevationMetres] — BRouter returns 3D coordinates. */
 export type Position = [number, number] | [number, number, number]
 
@@ -23,6 +25,8 @@ export interface RouteResult {
    * Empty when the server did not return a `messages` block.
    */
   segments: RouteSegment[]
+  /** Turn instructions and timing for riding the route; planning never needs them. */
+  navigation?: NavigationData
   /** Raw properties, kept for debugging and for fields we do not model yet. */
   raw?: Record<string, unknown>
 }
