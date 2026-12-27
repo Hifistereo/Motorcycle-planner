@@ -139,6 +139,15 @@
   .ride__figures dd { font-size: 21px; }
   .ride button { min-height: 52px; font-size: 17px; }
   .ride__controls button { padding: 0 2px; font-size: 14px; }
+  /* Over the map, beside the zoom buttons: the left side is full. */
+  .ride .ride__skip {
+    position: fixed;
+    top: calc(12px + env(safe-area-inset-top));
+    left: calc(max(300px, 46%) + 12px);
+    right: calc(84px + env(safe-area-inset-right));
+    width: auto;
+    margin: 0;
+  }
   /* Over the map, so that the figures stay in view. */
   /* Not quite opaque: Chromium stops painting the whole map under a solid panel. */
   .ride__sheet {

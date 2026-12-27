@@ -359,6 +359,18 @@ check('a missed stop: led back to it, until it is skipped with one tap', async (
   await ride(app, [at(4010, 700), at(4020, 700)])
   await page.waitForTimeout(1200)
   await shoot(page, 'held-by-stop')
+  for (const size of VIEWS) {
+    await page.setViewportSize(size)
+    await page.waitForTimeout(300)
+    for (const name of ['Skip stop: Bakery', 'Pause ride', 'More']) {
+      const b = await button(page, name).boundingBox()
+      assert.ok(b.y >= 0 && b.y + b.height <= size.height && b.x >= 0 && b.x + b.width <= size.width, `${name} is out of view at ${size.width}x${size.height}`)
+    }
+    const map = await page.locator('.ride__map').boundingBox()
+    assert.ok(map.height >= 120, `the map is ${Math.round(map.height)} high at ${size.width}x${size.height}`)
+    await shoot(page, `held-${size.width}x${size.height}`)
+  }
+  await page.setViewportSize(PHONE)
   seen.gets.length = 0
   await skip.click()
   await eventually(() => assert.ok(seen.gets.length > 0))
