@@ -31,6 +31,13 @@ export interface GenerationState {
   error?: string
 }
 
+interface ClearedPoints {
+  waypoints: Waypoint[]
+  heading: number | undefined
+  /** They were in the page address, which has to get them back. */
+  linked: boolean
+}
+
 /** What opening the page address led to. */
 export type LinkResult = 'none' | 'invalid' | 'restored'
 
@@ -58,6 +65,8 @@ interface PlannerState extends LoopRequest {
   fitRequest: number
   /** Where the next tap on the map inserts a stop, set by "+" in the list. */
   insertAt: number | undefined
+  /** The points just cleared, until the next plan begins, so a stray tap costs nothing. */
+  cleared: ClearedPoints | undefined
   /** The page address held a link that could not be read. */
   linkInvalid: boolean
   /** A shared plan is open while this device's own draft waits, untouched. */
@@ -84,6 +93,7 @@ interface PlannerState extends LoopRequest {
   /** Says whether a point must be visited. The route passes it either way, so it stays as it is. */
   setWaypointRole(id: string, role: WaypointRole): void
   clearWaypoints(): void
+  undoClear(): void
   setWaypoints(waypoints: Waypoint[]): void
 
   setCriteria(patch: Partial<RouteCriteria>): void
@@ -191,7 +201,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
 
   /** Editing the points makes a loop's heading meaningless, so only a stored loop passes one. */
   const commit = (waypoints: Waypoint[], heading?: number) => {
-    set({ waypoints: renameSequentially(waypoints), routeHeading: heading, insertAt: undefined })
+    set({ waypoints: renameSequentially(waypoints), routeHeading: heading, insertAt: undefined, cleared: undefined })
     scheduleRoute()
     keepPlan()
     // The first request of a visit sends the server the routing profile. Doing
@@ -216,6 +226,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
       direction: plan.direction,
       routeHeading: plan.heading,
       insertAt: undefined,
+      cleared: undefined,
       fitRequest: s.fitRequest + 1,
     }))
     scheduleRoute()
@@ -250,6 +261,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
     },
     fitRequest: 0,
     insertAt: undefined,
+    cleared: undefined,
     linkInvalid: false,
     draftKept: false,
     storageFailed: false,
@@ -299,12 +311,22 @@ export const usePlanner = create<PlannerState>((set, get) => {
     },
 
     clearWaypoints() {
+      const { waypoints, routeHeading: heading } = get()
+      if (waypoints.length) set({ cleared: { waypoints, heading, linked: !!linkInAddress() } })
       if (debounceTimer) clearTimeout(debounceTimer)
       inFlight?.abort()
       generationAbort?.abort()
       set({ waypoints: [], insertAt: undefined, routeHeading: undefined, route: undefined, routeBacktracking: undefined, analysis: undefined, error: undefined, routing: false,
         generation: { running: false, done: 0, total: 0, candidates: [] } })
       keepPlan()
+    },
+
+    undoClear() {
+      const { cleared } = get()
+      if (!cleared) return
+      set((s) => ({ fitRequest: s.fitRequest + 1 }))
+      commit(cleared.waypoints, cleared.heading)
+      if (cleared.linked) setAddress(`r=${encodePlan(currentPlan())}`)
     },
 
     setWaypoints(waypoints) {
@@ -522,7 +544,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
       set({ waypoints: [], routeHeading: undefined, route: undefined, routeBacktracking: undefined, analysis: undefined,
         error: undefined, routing: false, generation: { running: false, done: 0, total: 0, candidates: [] },
         criteria: DEFAULT_CRITERIA, presetId: matchPreset(DEFAULT_CRITERIA), roundTripOptions: DEFAULT_ROUND_TRIP_OPTIONS,
-        targetDistanceM: DEFAULT_TARGET_M, direction: 'any', savedRoutes: [], insertAt: undefined,
+        targetDistanceM: DEFAULT_TARGET_M, direction: 'any', savedRoutes: [], insertAt: undefined, cleared: undefined,
         linkInvalid: false, draftKept: false, storageFailed: false })
     },
   }

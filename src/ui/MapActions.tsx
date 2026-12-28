@@ -4,10 +4,12 @@ import { locate } from '../map/location'
 interface MapActionsProps {
   canFitRoute: boolean
   onFitRoute: () => void
+  canClear: boolean
+  onClear: () => void
   onLocated: (lon: number, lat: number) => void
 }
 
-export function MapActions({ canFitRoute, onFitRoute, onLocated }: MapActionsProps) {
+export function MapActions({ canFitRoute, onFitRoute, canClear, onClear, onLocated }: MapActionsProps) {
   const [locating, setLocating] = useState(false)
   const [message, setMessage] = useState<string>()
 
@@ -27,6 +29,9 @@ export function MapActions({ canFitRoute, onFitRoute, onLocated }: MapActionsPro
       </button>
       <button type="button" disabled={!canFitRoute} onClick={onFitRoute}>
         Fit route
+      </button>
+      <button type="button" aria-label="Clear route" disabled={!canClear} onClick={onClear}>
+        Clear
       </button>
       {message && (
         <p className="map-actions__message" role="status">

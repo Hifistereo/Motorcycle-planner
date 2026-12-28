@@ -50,6 +50,31 @@ it('clearing cancels routing and ignores a late response', async () => {
   expect(usePlanner.getState().waypoints).toEqual([])
 })
 
+it('a cleared plan can be brought back until the next one begins', async () => {
+  mocks.route.mockImplementation(() => new Promise(() => {}))
+  const { usePlanner } = await import('../src/state/store')
+  const planner = usePlanner.getState
+  planner().clearWaypoints()
+  expect(planner().cleared).toBeUndefined()
+
+  const via = { id: 'via', lon: 24.2, lat: 56.9, name: 'Ogre', role: 'shaping' as const }
+  planner().setWaypoints([points[0]!, via, points[1]!])
+  usePlanner.setState({ routeHeading: 90 })
+  const before = planner().waypoints
+  planner().clearWaypoints()
+  expect(planner().waypoints).toEqual([])
+  planner().undoClear()
+  expect(planner().waypoints).toEqual(before)
+  expect(planner().routeHeading).toBe(90)
+  expect(planner().routing).toBe(true)
+  expect(planner().cleared).toBeUndefined()
+
+  planner().clearWaypoints()
+  planner().addWaypoint(24, 57)
+  planner().undoClear()
+  expect(planner().waypoints).toHaveLength(1)
+})
+
 it('editing aborts the old request before the debounce elapses', async () => {
   mocks.route.mockImplementation(() => new Promise(() => {}))
   const { usePlanner } = await import('../src/state/store')

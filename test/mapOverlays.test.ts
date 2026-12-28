@@ -33,7 +33,7 @@ it('asks for the location only when tapped', async () => {
     ok({ coords: { longitude: 24.1, latitude: 56.9, accuracy: 12 } }))
   vi.stubGlobal('navigator', { geolocation: { getCurrentPosition } })
   const onLocated = vi.fn()
-  show(createElement(MapActions, { canFitRoute: false, onFitRoute: vi.fn(), onLocated }))
+  show(createElement(MapActions, { canFitRoute: false, onFitRoute: vi.fn(), canClear: false, onClear: vi.fn(), onLocated }))
   expect(getCurrentPosition).not.toHaveBeenCalled()
 
   await tap('My location')
@@ -47,7 +47,7 @@ it.each([[1, 'access is off'], [2, 'not available'], [3, 'too long']])(
       geolocation: { getCurrentPosition: (_: Success, fail: Failure) => fail({ code }) },
     })
     const onLocated = vi.fn()
-    show(createElement(MapActions, { canFitRoute: true, onFitRoute: vi.fn(), onLocated }))
+    show(createElement(MapActions, { canFitRoute: true, onFitRoute: vi.fn(), canClear: false, onClear: vi.fn(), onLocated }))
     await tap('My location')
     expect(host.textContent).toContain(text)
     expect(onLocated).not.toHaveBeenCalled()

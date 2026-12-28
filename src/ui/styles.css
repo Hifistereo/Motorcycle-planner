@@ -447,6 +447,11 @@ button.link {
   /* Clear of the zoom buttons on the right. */
   right: calc(60px + env(safe-area-inset-right));
 }
+/* The smallest phones: three buttons still share one row. */
+@media (max-width: 359px) {
+  .map-actions { gap: 5px; }
+  .map-actions button { padding-left: 7px; padding-right: 7px; font-size: 13px; }
+}
 .map-actions__message { flex: 1 1 100%; margin: 0; padding: 8px 12px; font-size: 12px; }
 .map-notice {
   top: calc(64px + env(safe-area-inset-top));

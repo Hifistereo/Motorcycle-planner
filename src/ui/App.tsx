@@ -5,7 +5,7 @@ import { CriteriaPanel } from './CriteriaPanel'
 import { StatsPanel } from './StatsPanel'
 import { WaypointList } from './WaypointList'
 import { GeneratePanel } from './GeneratePanel'
-import { DraftKeptNotice, InsertStopNotice, InvalidLinkNotice } from './MapNotice'
+import { ClearedNotice, DraftKeptNotice, InsertStopNotice, InvalidLinkNotice } from './MapNotice'
 import { ActionBar } from './ActionBar'
 import { PlanningOverlay, RoutingCard } from './PlanningOverlay'
 import { isPhone, usePhone } from './usePhone'
@@ -150,9 +150,10 @@ export function App() {
 function Notice() {
   const waypoints = usePlanner((s) => s.waypoints)
   const insertAt = usePlanner((s) => s.insertAt)
+  const cleared = usePlanner((s) => s.cleared)
   const linkInvalid = usePlanner((s) => s.linkInvalid)
   const draftKept = usePlanner((s) => s.draftKept)
-  const { cancelInsert, dismissInvalidLink, openDraft, discardDraft } = usePlanner.getState()
+  const { cancelInsert, undoClear, dismissInvalidLink, openDraft, discardDraft } = usePlanner.getState()
 
   if (insertAt !== undefined) {
     return (
@@ -163,6 +164,7 @@ function Notice() {
       />
     )
   }
+  if (cleared) return <ClearedNotice onUndo={undoClear} />
   if (linkInvalid) return <InvalidLinkNotice onDismiss={dismissInvalidLink} />
   if (draftKept) return <DraftKeptNotice onOpen={openDraft} onDiscard={discardDraft} />
   return null

@@ -322,6 +322,8 @@ export function MapView() {
       <MapActions
         canFitRoute={!!route}
         onFitRoute={() => route && frame(route.coordinates)}
+        canClear={waypoints.length > 0}
+        onClear={() => store.current.clearWaypoints()}
         onLocated={showLocation}
       />
     </>
