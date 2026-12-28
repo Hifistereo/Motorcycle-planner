@@ -858,7 +858,8 @@ try {
         await page.getByText('Route cleared.').waitFor()
         await eventually(async () => assert.equal(await points(page), 0))
         assert.equal(await page.locator('.maplibregl-marker').count(), 0)
-        assert.equal(await routePixels(page), 0)
+        // The map redraws a little after the plan has gone, visibly so in WebKit.
+        await eventually(async () => assert.equal(await routePixels(page), 0, 'the route is off the map'))
         assert.equal(new URL(page.url()).hash, '')
         assert.ok(await button(page, 'Clear route').isDisabled())
         await shoot(page, `cleared-${label(size)}`)
