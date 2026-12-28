@@ -212,6 +212,26 @@ async function routePixels(page) {
     return n
   }, png)
 }
+/** The same count read from the map's own canvas, for pages opened with READABLE_MAP. */
+const canvasPixels = (page) => page.evaluate(() => {
+  const map = document.querySelector('canvas.maplibregl-canvas')
+  const copy = Object.assign(document.createElement('canvas'), { width: map.width, height: map.height })
+  const ctx = copy.getContext('2d')
+  ctx.drawImage(map, 0, 0)
+  const { data: px } = ctx.getImageData(0, 0, copy.width, copy.height)
+  let n = 0
+  for (let i = 0; i < px.length; i += 4) {
+    if (Math.abs(px[i] - 255) < 12 && Math.abs(px[i + 1] - 107) < 25 && Math.abs(px[i + 2] - 53) < 25) n++
+  }
+  return n
+})
+/** Keeps what the map drew, which a browser may otherwise drop after showing it. */
+const READABLE_MAP = `{
+  const real = HTMLCanvasElement.prototype.getContext
+  HTMLCanvasElement.prototype.getContext = function (kind, options) {
+    return real.call(this, kind, /webgl/.test(kind) ? { ...options, preserveDrawingBuffer: true } : options)
+  }
+}`
 /** Stand-ins for the phone's own share sheet, which no automated browser opens. */
 const shareSheet = (behaviour) => `
   window.shared = []
@@ -847,10 +867,11 @@ try {
 
   check('Clear beside Fit route empties the plan in one tap, and Undo brings it back', noMap, async () => {
     for (const size of [{ width: 320, height: 568 }, ...PHONES, ...SIDEWAYS, DESKTOP]) {
-      const { context, page, seen } = await open(size, size !== DESKTOP, { hash: link(RIGA) })
+      const { context, page, seen } = await open(size, size !== DESKTOP, { hash: link(RIGA), init: READABLE_MAP })
       try {
         await routed(page)
         await cameraStill(page)
+        assert.ok(await canvasPixels(page) > 0, 'the route is on the canvas')
         const tops = await page.locator('.map-actions button').evaluateAll((all) => all.map((b) => b.getBoundingClientRect().top))
         assert.equal(tops.length, 3)
         assert.equal(new Set(tops).size, 1, `${label(size)}: the buttons share one row`)
@@ -858,8 +879,13 @@ try {
         await page.getByText('Route cleared.').waitFor()
         await eventually(async () => assert.equal(await points(page), 0))
         assert.equal(await page.locator('.maplibregl-marker').count(), 0)
-        // The map redraws a little after the plan has gone, visibly so in WebKit.
-        await eventually(async () => assert.equal(await routePixels(page), 0, 'the route is off the map'))
+        // The map redraws a little after the plan has gone.
+        await eventually(async () => {
+          const drawn = await canvasPixels(page)
+          const shown = await routePixels(page)
+          assert.ok(drawn === 0 && shown === 0,
+            `${label(size)}: route pixels left: ${drawn} on the canvas, ${shown} on the screenshot`)
+        })
         assert.equal(new URL(page.url()).hash, '')
         assert.ok(await button(page, 'Clear route').isDisabled())
         await shoot(page, `cleared-${label(size)}`)
