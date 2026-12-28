@@ -30,6 +30,15 @@ export function InsertStopNotice(props: { before: string; after: string; onCance
   )
 }
 
+/** Shown after clearing, until the next plan begins. */
+export function ClearedNotice(props: { onUndo: () => void }) {
+  return (
+    <MapNotice actions={[{ label: 'Undo', onClick: props.onUndo }]}>
+      Route cleared. Tap the map to start a new one.
+    </MapNotice>
+  )
+}
+
 /** Shown when a shared link opened while this device had its own unfinished plan. */
 export function DraftKeptNotice(props: { onOpen: () => void; onDiscard: () => void }) {
   return (

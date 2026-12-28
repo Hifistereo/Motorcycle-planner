@@ -38,6 +38,11 @@ another app.
 **Google Maps (approximate)** and **Waze** open those apps instead. Both choose their
 own roads: Google Maps gets up to three points on the way, Waze only the destination.
 
+## Starting over
+
+**Clear**, on the map beside **Fit route**, removes the whole plan in one tap. **Undo** brings
+it back until you place the next point. Saved routes and the route style stay as they are.
+
 ## Sharing a route
 
 - **Share route** or **Copy link** sends the plan: the stops and their names, the

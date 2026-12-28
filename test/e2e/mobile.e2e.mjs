@@ -845,6 +845,36 @@ try {
     } finally { await context.close() }
   })
 
+  check('Clear beside Fit route empties the plan in one tap, and Undo brings it back', noMap, async () => {
+    for (const size of [{ width: 320, height: 568 }, ...PHONES, ...SIDEWAYS, DESKTOP]) {
+      const { context, page, seen } = await open(size, size !== DESKTOP, { hash: link(RIGA) })
+      try {
+        await routed(page)
+        await cameraStill(page)
+        const tops = await page.locator('.map-actions button').evaluateAll((all) => all.map((b) => b.getBoundingClientRect().top))
+        assert.equal(tops.length, 3)
+        assert.equal(new Set(tops).size, 1, `${label(size)}: the buttons share one row`)
+        await button(page, 'Clear route').click()
+        await page.getByText('Route cleared.').waitFor()
+        await eventually(async () => assert.equal(await points(page), 0))
+        assert.equal(await page.locator('.maplibregl-marker').count(), 0)
+        assert.equal(await routePixels(page), 0)
+        assert.equal(new URL(page.url()).hash, '')
+        assert.ok(await button(page, 'Clear route').isDisabled())
+        await shoot(page, `cleared-${label(size)}`)
+        await button(page, 'Undo').click()
+        await routed(page)
+        await cameraStill(page)
+        assert.deepEqual(await names(page), RIGA.map((s) => s[2]))
+        assert.ok(await routePixels(page) > 0, 'the route is drawn again')
+        assert.match(new URL(page.url()).hash, /^#r=/)
+        assert.equal(await page.locator('.map-notice').count(), 0)
+        await shoot(page, `clear-undone-${label(size)}`)
+        assert.deepEqual(seen.errors, [])
+      } finally { await context.close() }
+    }
+  })
+
   // --- older browsers ----------------------------------------------------------
   check('works without AbortSignal.any and AbortSignal.timeout', noMap, async () => {
     const { context, page, seen } = await open(PHONES[1], true, { hash: link(RIGA), init: 'delete AbortSignal.any; delete AbortSignal.timeout' })
