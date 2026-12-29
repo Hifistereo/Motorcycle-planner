@@ -309,6 +309,23 @@ button.link {
   pointer-events: none;
 }
 .maplibregl-ctrl-attrib { font-size: 10px; }
+/* A pin over a place no route can be calculated to. */
+.marker--too-far svg { filter: grayscale(1); opacity: 0.75; }
+.marker--too-far::after {
+  content: 'Too far';
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #b3202c;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.marker--refused { pointer-events: none; }
 
 /* --- over the map --- */
 

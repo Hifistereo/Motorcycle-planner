@@ -5,6 +5,7 @@ import type { RouteCriteria } from '../criteria/schema'
 import { RoutingError } from '../routing/provider'
 import { generateRoundTrip, type RoundTripCandidate } from '../generate/roundTrip'
 import type { Direction, RouteResult, Waypoint, WaypointRole } from '../types'
+import { isTooFar } from '../routing/reach'
 import { router as provider } from './router'
 import { decodeState, encodeState } from './urlCodec'
 import { loadSavedRoutes, persistSavedRoutes, type SavedRoute } from './storage'
@@ -38,6 +39,15 @@ interface ClearedPoints {
   linked: boolean
 }
 
+/** A place the rider chose that the routing server could not plan to. */
+export interface RefusedPoint {
+  lon: number
+  lat: number
+  /** Its place among the points, and those points without it. */
+  index: number
+  others: Waypoint[]
+}
+
 /** What opening the page address led to. */
 export type LinkResult = 'none' | 'invalid' | 'restored'
 
@@ -67,6 +77,8 @@ interface PlannerState extends LoopRequest {
   insertAt: number | undefined
   /** The points just cleared, until the next plan begins, so a stray tap costs nothing. */
   cleared: ClearedPoints | undefined
+  /** The last point that was too far away to place; the plan is as it was. */
+  refused: RefusedPoint | undefined
   /** The page address held a link that could not be read. */
   linkInvalid: boolean
   /** A shared plan is open while this device's own draft waits, untouched. */
@@ -87,7 +99,9 @@ interface PlannerState extends LoopRequest {
 
   addWaypoint(lon: number, lat: number): void
   insertWaypoint(index: number, lon: number, lat: number): void
-  moveWaypoint(id: string, lon: number, lat: number): void
+  /** False when the place is too far; the point then stays where it was. */
+  moveWaypoint(id: string, lon: number, lat: number): boolean
+  dismissRefused(): void
   removeWaypoint(id: string): void
   reorderWaypoints(from: number, to: number): void
   /** Says whether a point must be visited. The route passes it either way, so it stays as it is. */
@@ -201,13 +215,24 @@ export const usePlanner = create<PlannerState>((set, get) => {
 
   /** Editing the points makes a loop's heading meaningless, so only a stored loop passes one. */
   const commit = (waypoints: Waypoint[], heading?: number) => {
-    set({ waypoints: renameSequentially(waypoints), routeHeading: heading, insertAt: undefined, cleared: undefined })
+    set({ waypoints: renameSequentially(waypoints), routeHeading: heading, insertAt: undefined, cleared: undefined, refused: undefined })
     scheduleRoute()
     keepPlan()
     // The first request of a visit sends the server the routing profile. Doing
     // that while the rider places the next stop takes it out of their wait. If
     // it fails, the first route tries again and reports it.
     if (waypoints.length === 1) provider.capabilities().catch(() => undefined)
+  }
+
+  /** Place a point, unless the route would be longer than the server can calculate. */
+  const place = (next: Waypoint[], index: number): boolean => {
+    if (isTooFar(get().waypoints, next)) {
+      const { lon, lat } = next[index]!
+      set({ refused: { lon, lat, index, others: next.filter((_, i) => i !== index) } })
+      return false
+    }
+    commit(next)
+    return true
   }
 
   const currentPlan = (): Plan => {
@@ -227,6 +252,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
       routeHeading: plan.heading,
       insertAt: undefined,
       cleared: undefined,
+      refused: undefined,
       fitRequest: s.fitRequest + 1,
     }))
     scheduleRoute()
@@ -262,11 +288,12 @@ export const usePlanner = create<PlannerState>((set, get) => {
     fitRequest: 0,
     insertAt: undefined,
     cleared: undefined,
+    refused: undefined,
     linkInvalid: false,
     draftKept: false,
     storageFailed: false,
-    startInsert(index) { set({ insertAt: index }) },
-    cancelInsert() { set({ insertAt: undefined }) },
+    startInsert(index) { set({ insertAt: index, refused: undefined }) },
+    cancelInsert() { set({ insertAt: undefined, refused: undefined }) },
     waypoints: [],
     criteria: DEFAULT_CRITERIA,
     presetId: 'curvy',
@@ -280,18 +307,22 @@ export const usePlanner = create<PlannerState>((set, get) => {
     savedRoutes: loadSavedRoutes(),
 
     addWaypoint(lon, lat) {
-      commit([...get().waypoints, { id: makeId(), lon, lat }])
+      const { waypoints } = get()
+      place([...waypoints, { id: makeId(), lon, lat }], waypoints.length)
     },
 
     insertWaypoint(index, lon, lat) {
       const next = [...get().waypoints]
       next.splice(index, 0, { id: makeId(), lon, lat })
-      commit(next)
+      place(next, index)
     },
 
     moveWaypoint(id, lon, lat) {
-      commit(get().waypoints.map((w) => (w.id === id ? { ...w, lon, lat } : w)))
+      const { waypoints } = get()
+      return place(waypoints.map((w) => (w.id === id ? { ...w, lon, lat } : w)), waypoints.findIndex((w) => w.id === id))
     },
+
+    dismissRefused() { set({ refused: undefined }) },
 
     removeWaypoint(id) {
       commit(get().waypoints.filter((w) => w.id !== id))
@@ -316,7 +347,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
       if (debounceTimer) clearTimeout(debounceTimer)
       inFlight?.abort()
       generationAbort?.abort()
-      set({ waypoints: [], insertAt: undefined, routeHeading: undefined, route: undefined, routeBacktracking: undefined, analysis: undefined, error: undefined, routing: false,
+      set({ waypoints: [], insertAt: undefined, refused: undefined, routeHeading: undefined, route: undefined, routeBacktracking: undefined, analysis: undefined, error: undefined, routing: false,
         generation: { running: false, done: 0, total: 0, candidates: [] } })
       keepPlan()
     },
@@ -431,6 +462,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
         analysis: candidate.analysis,
         generation: { running: false, done: 0, total: 0, candidates: [] },
         insertAt: undefined,
+        refused: undefined,
         fitRequest: get().fitRequest + 1,
       })
       keepPlan()
@@ -544,7 +576,7 @@ export const usePlanner = create<PlannerState>((set, get) => {
       set({ waypoints: [], routeHeading: undefined, route: undefined, routeBacktracking: undefined, analysis: undefined,
         error: undefined, routing: false, generation: { running: false, done: 0, total: 0, candidates: [] },
         criteria: DEFAULT_CRITERIA, presetId: matchPreset(DEFAULT_CRITERIA), roundTripOptions: DEFAULT_ROUND_TRIP_OPTIONS,
-        targetDistanceM: DEFAULT_TARGET_M, direction: 'any', savedRoutes: [], insertAt: undefined, cleared: undefined,
+        targetDistanceM: DEFAULT_TARGET_M, direction: 'any', savedRoutes: [], insertAt: undefined, cleared: undefined, refused: undefined,
         linkInvalid: false, draftKept: false, storageFailed: false })
     },
   }

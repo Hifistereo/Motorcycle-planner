@@ -76,7 +76,7 @@ describe('action bar', () => {
     expect(main().textContent).toContain('start, then finish')
     await change(() => planner().setWaypoints([points[0]!]))
     expect(label()).toBe('Add a destination')
-    expect(main().textContent).toContain('Tap the map to place it')
+    expect(main().textContent).toContain('Tap the map, up to 320 km away')
     main().click()
     expect(onTogglePanel).toHaveBeenCalledTimes(1)
     bar('bottom', false)

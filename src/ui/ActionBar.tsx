@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { nextAction, type NextAction } from '../state/nextAction'
+import { MAX_LEG_M } from '../routing/reach'
 import { useRide } from '../state/ride'
 import { usePlanner } from '../state/store'
 import { duration, km } from './format'
@@ -36,7 +37,7 @@ export function ActionBar({ placement, panelOpen, onTogglePanel, onShowResults }
 
   const label = action === 'choose' ? `Choose route (${count})` : LABELS[action]
   const detail = {
-    destination: stops ? 'Tap the map to place it' : 'Tap the map: start, then finish',
+    destination: stops ? MAX_LEG_M === Infinity ? 'Tap the map to place it' : `Tap the map, up to ${MAX_LEG_M / 1000} km away` : 'Tap the map: start, then finish',
     planning: undefined,
     choose: searching ? 'Still searching for more' : undefined,
     // "21 min": beside kilometres, "21 m" would read as metres.

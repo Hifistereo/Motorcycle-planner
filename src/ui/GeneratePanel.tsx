@@ -1,3 +1,4 @@
+import { MAX_LOOP_M } from '../routing/reach'
 import { usePlanner } from '../state/store'
 import { DIRECTIONS } from '../state/plan'
 import type { Direction } from '../types'
@@ -7,7 +8,7 @@ import { GenerationProgress } from './GenerationProgress'
 import { km } from './format'
 
 export function GeneratePanel() {
-  const targetKm = usePlanner((s) => s.targetDistanceM) / 1000
+  const targetKm = Math.min(usePlanner((s) => s.targetDistanceM), MAX_LOOP_M) / 1000
   const direction = usePlanner((s) => s.direction)
   const setLoopRequest = usePlanner((s) => s.setLoopRequest)
   const generation = usePlanner((s) => s.generation)
@@ -31,7 +32,7 @@ export function GeneratePanel() {
         <input
           type="range"
           min={30}
-          max={600}
+          max={MAX_LOOP_M / 1000}
           step={10}
           value={targetKm}
           onChange={(e) => { const value = Number(e.target.value); dismiss(); setLoopRequest({ targetDistanceM: value * 1000 })
