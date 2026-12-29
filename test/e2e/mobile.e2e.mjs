@@ -225,6 +225,18 @@ const canvasPixels = (page) => page.evaluate(() => {
   }
   return n
 })
+/** The colour on screen at a point of the page. */
+async function colourAt(page, x, y) {
+  const png = (await page.screenshot({ clip: { x, y, width: 1, height: 1 } })).toString('base64')
+  return page.evaluate(async (data) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${data}`
+    await image.decode()
+    const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d')
+    ctx.drawImage(image, 0, 0)
+    return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)]
+  }, png)
+}
 /** Keeps what the map drew, which a browser may otherwise drop after showing it. */
 const READABLE_MAP = `{
   const real = HTMLCanvasElement.prototype.getContext
@@ -897,6 +909,65 @@ try {
         assert.match(new URL(page.url()).hash, /^#r=/)
         assert.equal(await page.locator('.map-notice').count(), 0)
         await shoot(page, `clear-undone-${label(size)}`)
+        assert.deepEqual(seen.errors, [])
+      } finally { await context.close() }
+    }
+  })
+
+  check('a finish too far to plan is refused before the server is asked, and says where it can go', noMap, async () => {
+    const view = `localStorage.setItem('motorcycle-planner:map-view:v1', JSON.stringify({ lon: 24.1, lat: 55.2, zoom: 5 }));`
+    // A pixel is about 1.4 km, so 320 km is some 230 px.
+    for (const size of [PHONES[0], DESKTOP]) {
+      const { context, page, seen } = await open(size, size !== DESKTOP, { init: view + READABLE_MAP })
+      try {
+        await page.waitForTimeout(700)
+        if (size !== DESKTOP) await button(page, 'Hide panel').tap()
+        await page.waitForTimeout(300)
+        const { map } = await boxes(page)
+        const [x, y] = [map.x + map.width / 2, map.y + map.height / 2]
+        const tap = (dx, dy) => size === DESKTOP ? page.mouse.click(x + dx, y + dy) : page.touchscreen.tap(x + dx, y + dy)
+        await tap(0, -110)
+        await eventually(async () => assert.equal(await points(page), 1))
+        await page.getByText('up to 320 km away').first().waitFor()
+        await page.waitForTimeout(400)
+        await shoot(page, `reach-${label(size)}`)
+        assert.deepEqual(await colourAt(page, x, y - 40), [18, 51, 63], 'the map is untouched where the finish can go')
+        const [, green] = await colourAt(page, x, y + 170)
+        assert.ok(green < 45, `and darker beyond: ${green}`)
+
+        await tap(0, 170)
+        await page.getByText('Too far to plan:').waitFor()
+        assert.match(await page.locator('.map-notice').innerText(), /[34]\d\d km in a straight line\. From Start it can be at most 320 km/)
+        assert.equal(await page.locator('.marker--refused').count(), 1)
+        assert.equal(await points(page), 1)
+        await page.waitForTimeout(800)
+        assert.equal(seen.gets.length, 0, 'the server was not asked')
+        await clearOfEverything(page, size).catch((err) => { if (size !== DESKTOP) throw err })
+        await shoot(page, `too-far-${label(size)}`)
+
+        await tap(0, 60)
+        await routed(page)
+        assert.equal(await points(page), 2)
+        assert.equal(await page.locator('.marker--refused, .map-notice').count(), 0)
+        if (size !== DESKTOP) continue
+        // The finish cannot be dragged out of reach either.
+        const places = await page.locator('.waypoints__coords').allTextContents()
+        await page.waitForTimeout(1500) // the app's own check of the server follows the first route
+        const asked = seen.gets.length
+        await page.mouse.move(x, y + 45)
+        await page.mouse.down()
+        await page.mouse.move(x, y + 80, { steps: 4 })
+        assert.equal(await page.locator('.marker--too-far').count(), 0)
+        await page.mouse.move(x, y + 190, { steps: 4 })
+        assert.equal(await page.locator('.marker--too-far').count(), 1)
+        await shoot(page, 'dragged-too-far')
+        await page.mouse.up()
+        await page.getByText('Too far to plan:').waitFor()
+        await page.waitForTimeout(800)
+        assert.deepEqual(await page.locator('.waypoints__coords').allTextContents(), places)
+        assert.equal(seen.gets.length, asked)
+        await button(page, 'OK').click()
+        assert.equal(await page.locator('.marker--too-far').count(), 0)
         assert.deepEqual(seen.errors, [])
       } finally { await context.close() }
     }

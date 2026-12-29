@@ -38,6 +38,13 @@ another app.
 **Google Maps (approximate)** and **Waze** open those apps instead. Both choose their
 own roads: Google Maps gets up to three points on the way, Waze only the destination.
 
+## How far a route can go
+
+The routing server can only calculate routes up to a certain length. Once the start is
+placed, the area out of reach is darkened. A pin dragged there turns grey, and a point
+cannot be placed there: the plan stays as it was and a notice gives the distance and
+the limit. Plans from links, files and saved routes are always opened, even if too long.
+
 ## Starting over
 
 **Clear**, on the map beside **Fit route**, removes the whole plan in one tap. **Undo** brings
@@ -194,6 +201,7 @@ Configuration (`.env.local`):
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `VITE_BROUTER_URL` | `https://brouter.de/brouter` | Routing endpoint |
+| `VITE_MAX_LEG_KM` | 320 for `brouter.de`, else none | Longest single leg, in a straight line |
 | `VITE_MAP_STYLE` | OpenFreeMap Liberty | MapLibre style URL |
 | `VITE_MAP_STYLE_NIGHT` | OpenFreeMap Dark | The same for riding at night |
 | `VITE_BASE` | `/` | Path the site is served from |
@@ -244,9 +252,12 @@ refreshed.
 - **Many roads have no surface tag.** Untagged tracks count as unpaved. Other
   untagged roads are reported as unknown, never as paved, and cost a little more
   when the unpaved slider is low, so a "paved" route can still contain some.
-- **The public BRouter server has no SLA** — rate limits, route-length caps and
-  occasional downtime. Very long routes (roughly 500 km+, or many via points)
-  may need splitting.
+- **The public BRouter server limits how long a route can be.** One leg can be up to
+  320 km in a straight line; with stops on the way the whole can be somewhat longer,
+  about 400 km. The limit was measured in the Baltics (`src/routing/reach.ts`). In
+  denser road networks, such as Germany's, shorter routes can fail as well.
+- **It also has no SLA** — rate limits and occasional downtime. When it is busy it
+  stops short routes too; those are tried up to three times.
 - **No accounts or sync.** Saved routes live in `localStorage` in one browser and
   are lost when site data is cleared; sharing goes through the URL instead.
 - **Phones are tested in emulation**, with Chromium and with WebKit, Safari's engine.

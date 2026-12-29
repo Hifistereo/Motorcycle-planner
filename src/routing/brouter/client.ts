@@ -7,12 +7,15 @@ import { profileParams } from './params'
 import { MOTORCYCLE_PROFILE_TEXT } from './profileText'
 import { bakeProfile, hashText } from './bake'
 import { parseBRouterGeoJson } from './parse'
+import { routeWork } from '../reach'
 
 const DEFAULT_BASE_URL = 'https://brouter.de/brouter'
 /** Politeness gap between requests to a shared public server. */
 const MIN_REQUEST_GAP_MS = 250
 const MAX_RETRIES = 3
 const REQUEST_TIMEOUT_MS = 30_000
+/** Work, as a share of the most possible, below which length is not why a calculation was stopped. */
+const EASY_WORK = 0.5
 /** Enough for a planning session; geometry for hundreds of routes is not. */
 const MAX_CACHED_ROUTES = 40
 /** A profile uploaded this recently is not the reason a request failed. */
@@ -101,7 +104,7 @@ export class BRouterClient implements RoutingProvider {
     const cached = this.routeCache.get(url)
     if (cached) return cached
 
-    const json = await this.getJson(url, req.signal, req.budget)
+    const json = await this.getJson(url, req.signal, req.budget, routeWork(req.waypoints))
     const result = parseBRouterGeoJson(json)
     if (this.routeCache.size >= MAX_CACHED_ROUTES) {
       this.routeCache.delete(this.routeCache.keys().next().value!)
@@ -241,7 +244,7 @@ export class BRouterClient implements RoutingProvider {
     return `${this.baseUrl}?${q.toString()}`
   }
 
-  private async getJson(url: string, signal?: AbortSignal, budget?: RouteRequest['budget']): Promise<unknown> {
+  private async getJson(url: string, signal?: AbortSignal, budget?: RouteRequest['budget'], work = 0): Promise<unknown> {
     let lastError: unknown
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
       if (signal?.aborted) throw new RoutingError('Request cancelled', 'aborted')
@@ -274,7 +277,12 @@ export class BRouterClient implements RoutingProvider {
         // Only error bodies are searched for phrases; a route may contain any text.
         if (res.ok && text.trimStart().startsWith('{')) return parseJson(text)
         if (/thread-priority-watchdog|operation killed|timeout/i.test(text)) {
-          throw new RoutingError('The routing server stopped this candidate. Try a shorter route or another direction.', 'server')
+          // A busy server also stops short routes, and calculates the same one a
+          // moment later. Searches with a budget have better uses for it.
+          lastError = new RoutingError(stoppedMessage(work), 'server')
+          if (budget || work > 1 || attempt + 1 === MAX_RETRIES) break
+          await delay(2 ** attempt * 1000)
+          continue
         }
         // Geographical failures are also returned with HTTP 400. They should
         // skip a loop seed, while outages/profile failures must reach the UI.
@@ -291,7 +299,7 @@ export class BRouterClient implements RoutingProvider {
         // The time limit is asked for by flag: older browsers report it as a
         // plain AbortError, which would pass for the rider cancelling.
         if (!signal?.aborted && (request?.timedOut() || (err instanceof Error && err.name === 'TimeoutError'))) {
-          throw new RoutingError('The routing server timed out. Try again or choose a shorter route.', 'server')
+          throw new RoutingError(`The routing server timed out. ${stoppedMessage(work)}`, 'server')
         }
         if (signal?.aborted || isAbort(err)) throw new RoutingError('Request cancelled', 'aborted')
         lastError = err
@@ -334,6 +342,13 @@ function timeOf(json: unknown): string {
 
 function isAbort(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError'
+}
+
+/** Tells a busy server from a route that is too long, so the rider knows what to change. */
+function stoppedMessage(work: number): string {
+  if (work > 1) return 'This route is too long for the routing server. Bring the points closer together or split it into two routes.'
+  if (work < EASY_WORK) return 'The routing server is overloaded. The length of the route is not the problem: try again in a minute.'
+  return 'The routing server is overloaded, or the roads here are too dense for a route this long. Try again in a minute, or bring the points closer together.'
 }
 
 function serverMessage(text: string, status: number): string {

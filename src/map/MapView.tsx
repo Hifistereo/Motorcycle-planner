@@ -3,6 +3,7 @@ import type { FeatureCollection } from 'geojson'
 import maplibregl, { type LngLatLike, type MapMouseEvent } from 'maplibre-gl'
 import { usePlanner } from '../state/store'
 import { legIndexAt } from './legIndex'
+import { isTooFar, reachOf, reachRing, type Reach } from '../routing/reach'
 import { DAY_STYLE } from './style'
 import { isShaping, type Position } from '../types'
 import { intervalLines } from '../generate/backtracking'
@@ -11,6 +12,9 @@ import { MapActions } from '../ui/MapActions'
 
 const ROUTE_SOURCE = 'planned-route'
 const CANDIDATE_SOURCE = 'candidate-routes'
+const REACH_SOURCE = 'reach'
+/** Greys a pin and labels it, over places no route can be calculated to. */
+const TOO_FAR_CLASS = 'marker--too-far'
 /** A press that moves less than this is a click, not a drag. */
 const DRAG_THRESHOLD_PX = 4
 
@@ -78,6 +82,13 @@ export function MapView() {
     })
 
     instance.on('load', () => {
+      // First, so that routes are drawn on top of it.
+      instance.addSource(REACH_SOURCE, { type: 'geojson', data: emptyCollection() })
+      instance.addLayer({ id: 'reach-outside', type: 'fill', source: REACH_SOURCE, filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: { 'fill-color': '#0f1419', 'fill-opacity': 0.5, 'fill-antialias': false } })
+      instance.addLayer({ id: 'reach-edge', type: 'line', source: REACH_SOURCE, filter: ['==', ['geometry-type'], 'LineString'],
+        paint: { 'line-color': '#e63946', 'line-width': 2, 'line-dasharray': [3, 2] } })
+
       instance.addSource(CANDIDATE_SOURCE, { type: 'geojson', data: emptyCollection() })
       instance.addLayer({
         id: 'candidate-line',
@@ -150,7 +161,12 @@ export function MapView() {
         .setLngLat(e.lngLat)
         .addTo(instance)
 
-      const onMove = (move: MapMouseEvent) => ghost.setLngLat(move.lngLat)
+      const onMove = (move: MapMouseEvent) => {
+        ghost.setLngLat(move.lngLat)
+        const next = [...store.current.waypoints]
+        next.splice(leg, 0, { id: '', lon: move.lngLat.lng, lat: move.lngLat.lat })
+        ghost.getElement().classList.toggle(TOO_FAR_CLASS, isTooFar(store.current.waypoints, next))
+      }
       const onUp = (up: MapMouseEvent) => {
         instance.off('mousemove', onMove)
         instance.off('mouseup', onUp)
@@ -195,9 +211,24 @@ export function MapView() {
         marker = new maplibregl.Marker({ color: colour, draggable: true })
           .setLngLat([w.lon, w.lat])
           .addTo(instance)
-        marker.on('dragend', () => {
-          const { lng, lat } = marker!.getLngLat()
-          usePlanner.getState().moveWaypoint(w.id, lng, lat)
+        const pin = marker
+        pin.on('dragstart', () => {
+          const { waypoints } = usePlanner.getState()
+          setDragReach(reachOf(waypoints.filter((p) => p.id !== w.id), waypoints.findIndex((p) => p.id === w.id)))
+        })
+        pin.on('drag', () => {
+          const { lng, lat } = pin.getLngLat()
+          const { waypoints } = usePlanner.getState()
+          pin.getElement().classList.toggle(TOO_FAR_CLASS,
+            isTooFar(waypoints, waypoints.map((p) => (p.id === w.id ? { ...p, lon: lng, lat } : p))))
+        })
+        pin.on('dragend', () => {
+          const { lng, lat } = pin.getLngLat()
+          setDragReach(undefined)
+          pin.getElement().classList.remove(TOO_FAR_CLASS)
+          if (usePlanner.getState().moveWaypoint(w.id, lng, lat)) return
+          const back = usePlanner.getState().waypoints.find((p) => p.id === w.id)
+          if (back) pin.setLngLat([back.lon, back.lat])
         })
         marker.getElement().addEventListener('contextmenu', (ev) => {
           ev.preventDefault()
@@ -218,6 +249,39 @@ export function MapView() {
       }
     }
   }, [waypoints])
+
+  // --- how far a route can go -------------------------------------------------
+
+  const refused = usePlanner((s) => s.refused)
+  const choosing = usePlanner((s) => s.generation.running || s.generation.candidates.length > 0)
+  const [dragReach, setDragReach] = useState<Reach>()
+  useEffect(() => {
+    const source = map.current?.getSource(REACH_SOURCE) as maplibregl.GeoJSONSource | undefined
+    if (!source) return
+    // While the finish is being chosen, and whenever a place turned out too far.
+    const reach = dragReach ?? (refused ? reachOf(refused.others, refused.index)
+      : waypoints.length === 1 && !choosing ? reachOf(waypoints, 1) : undefined)
+    if (!reach) {
+      source.setData(emptyCollection())
+      return
+    }
+    const ring = reachRing(reach)
+    // Exactly once around: MapLibre repeats it, and copies that overlap would cover the circle.
+    const [west, east] = [reach.center[0] - 180, reach.center[0] + 180]
+    const world: Position[] = [[west, -85], [east, -85], [east, 85], [west, 85], [west, -85]]
+    source.setData({ type: 'FeatureCollection', features: [
+      { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [world, ring] } },
+      { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: ring } },
+    ] })
+  }, [waypoints, refused, choosing, dragReach, mapLoaded])
+
+  // Shows what was refused, and lets taps through to try again right there.
+  useEffect(() => {
+    if (!map.current || !refused) return
+    const pin = new maplibregl.Marker({ color: '#8d99ae' }).setLngLat([refused.lon, refused.lat]).addTo(map.current)
+    pin.getElement().classList.add(TOO_FAR_CLASS, 'marker--refused')
+    return () => { pin.remove() }
+  }, [refused])
 
   // --- route line ----------------------------------------------------------
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BRouterClient } from '../src/routing/brouter/client'
 import { RoutingError } from '../src/routing/provider'
 import { PRESETS } from '../src/criteria/presets'
@@ -118,18 +118,56 @@ describe('BRouterClient', () => {
     expect(urls.filter((u) => !u.endsWith('/profile'))).toHaveLength(1)
   })
 
-  it('treats a plain-text 200 as a routing failure, not as JSON', async () => {
-    // BRouter reports "operation killed by thread-priority-watchdog" and
-    // similar as text with a 200 status.
-    const impl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
-      init?.method === 'POST'
-        ? new Response(JSON.stringify({ profileid: 'custom_1' }), { status: 200 })
-        : new Response('operation killed by thread-priority-watchdog', { status: 200 }),
-    ) as unknown as typeof fetch
+  describe('when the server stops a calculation', () => {
+    const KILLED = 'operation killed by thread-priority-watchdog after 0 seconds'
+    /** Stops the first `times` calculations, as brouter.de does when it is busy. */
+    const busy = (times: number, status = 400) => {
+      let gets = 0
+      const impl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST') return new Response(JSON.stringify({ profileid: 'custom_1' }), { status: 200 })
+        return ++gets <= times ? new Response(KILLED, { status })
+          : new Response(JSON.stringify(brouterResponse(coords, { trackLength: 5000, totalTime: 400 })), { status: 200 })
+      }) as unknown as typeof fetch
+      return { client: new BRouterClient({ fetchImpl: impl, store: memoryStore(), minRequestGapMs: 0 }), gets: () => gets }
+    }
+    const far = (lat: number) => [{ lon: 24.1, lat: 56.95 }, { lon: 24.1, lat }]
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+    const settle = async <T,>(result: Promise<T>) => {
+      const outcome = result.catch((err: unknown) => err)
+      await vi.advanceTimersByTimeAsync(10_000)
+      return outcome
+    }
 
-    const client = new BRouterClient({ fetchImpl: impl, store: memoryStore(), minRequestGapMs: 0 })
-    await expect(client.route({ waypoints, criteria })).rejects.toMatchObject({
-      kind: 'server',
+    it('tries a route of possible length again', async () => {
+      const { client, gets } = busy(2)
+      expect(await settle(client.route({ waypoints, criteria }))).toMatchObject({ distance: 5000 })
+      expect(gets()).toBe(3)
+    })
+
+    it('says that the server, not the length, is the problem of a short route', async () => {
+      const { client, gets } = busy(9, 200)
+      expect(await settle(client.route({ waypoints, criteria }))).toMatchObject({ kind: 'server', message: expect.stringContaining('The length of the route is not the problem') as string })
+      expect(gets()).toBe(3)
+    })
+
+    it('says that either may be the problem of a long one', async () => {
+      const { client } = busy(9)
+      expect(await settle(client.route({ waypoints: far(54.5), criteria }))).toMatchObject({ message: expect.stringContaining('or the roads here are too dense') as string })
+    })
+
+    it('asks only once for a route that is too long, and says so', async () => {
+      const { client, gets } = busy(9)
+      expect(await settle(client.route({ waypoints: far(52), criteria }))).toMatchObject({ message: expect.stringContaining('too long for the routing server') as string })
+      expect(gets()).toBe(1)
+    })
+
+    it('leaves the requests of a search to its other candidates', async () => {
+      const { client, gets } = busy(9)
+      const budget = { remaining: 8, used: 0 }
+      expect(await settle(client.route({ waypoints, criteria, budget }))).toMatchObject({ kind: 'server' })
+      expect(gets()).toBe(1)
+      expect(budget.used).toBe(1)
     })
   })
 

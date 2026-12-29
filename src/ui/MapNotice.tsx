@@ -1,4 +1,7 @@
 import type { ReactNode } from 'react'
+import { reachOf, straightM } from '../routing/reach'
+import type { RefusedPoint } from '../state/store'
+import { km } from './format'
 
 interface MapNoticeProps {
   children: ReactNode
@@ -26,6 +29,22 @@ export function InsertStopNotice(props: { before: string; after: string; onCance
   return (
     <MapNotice actions={[{ label: 'Cancel', onClick: props.onCancel }]}>
       Tap the map to add a stop between {props.before} and {props.after}.
+    </MapNotice>
+  )
+}
+
+/** Shown when a point was not placed because no route that long can be calculated. */
+export function TooFarNotice({ refused, onDismiss }: { refused: RefusedPoint; onDismiss: () => void }) {
+  const { others, index } = refused
+  const reach = reachOf(others, index)
+  const from = others[index === 0 ? 0 : index - 1]
+  return (
+    <MapNotice actions={[{ label: 'OK', onClick: onDismiss }]}>
+      {reach && from
+        ? <><strong>Too far to plan:</strong> {km(straightM([from, refused]))} in a straight line. From {from.name ?? 'the last point'} it
+          can be at most {km(Math.floor((reach.radiusM + 1) / 1000) * 1000)}. Pick a place in the bright area.</>
+        : <><strong>Too far to plan:</strong> the whole route would be longer than the routing server can calculate. Pick a
+          place closer to the other points.</>}
     </MapNotice>
   )
 }

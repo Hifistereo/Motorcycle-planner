@@ -75,6 +75,33 @@ it('a cleared plan can be brought back until the next one begins', async () => {
   expect(planner().waypoints).toHaveLength(1)
 })
 
+it('refuses a point out of reach before asking the server, and leaves the plan alone', async () => {
+  mocks.route.mockImplementation(() => new Promise(() => {}))
+  const { usePlanner } = await import('../src/state/store')
+  const planner = usePlanner.getState
+  planner().addWaypoint(24.1052, 56.9496)
+  planner().addWaypoint(21.01, 52.23) // Warsaw, 560 km away
+  expect(planner().waypoints).toHaveLength(1)
+  expect(planner().refused).toMatchObject({ lon: 21.01, lat: 52.23, index: 1 })
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(mocks.route).not.toHaveBeenCalled()
+
+  planner().addWaypoint(25.28, 54.69)
+  expect(planner().refused).toBeUndefined()
+  const before = planner().waypoints
+  expect(planner().moveWaypoint(before[1]!.id, 21.01, 52.23)).toBe(false)
+  expect(planner().waypoints).toBe(before)
+  planner().insertWaypoint(1, 21.01, 52.23)
+  expect(planner().waypoints).toBe(before)
+  expect(planner().refused).toMatchObject({ index: 1 })
+  expect(planner().moveWaypoint(before[1]!.id, 25.3, 54.7)).toBe(true)
+  expect(planner().refused).toBeUndefined()
+
+  // Plans made elsewhere are opened whole.
+  planner().setWaypoints([points[0]!, { id: 'warsaw', lon: 21.01, lat: 52.23 }])
+  expect(planner().waypoints).toHaveLength(2)
+})
+
 it('editing aborts the old request before the debounce elapses', async () => {
   mocks.route.mockImplementation(() => new Promise(() => {}))
   const { usePlanner } = await import('../src/state/store')
