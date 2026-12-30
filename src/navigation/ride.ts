@@ -669,7 +669,11 @@ export class Ride {
     let best: Assessment | undefined
     const [firstM] = targets
     const limitM = joinLimit(request)
+    // Answers the client still remembers cost no budget, so the budget alone does
+    // not end a search in which two places keep pointing at each other.
+    const tried: number[] = []
     for (let target = targets.shift(); target !== undefined && budget.remaining > 0; target = targets.shift()) {
+      tried.push(target)
       const asking = target <= limitM ? request : { ...request, limitM: target, reachM: target }
       try {
         const route = await this.deps.route({ waypoints: rejoinWaypoints(asking, target), criteria: this.plan.criteria,
@@ -679,7 +683,7 @@ export class Ride {
         const found = assessConnector(asking, route)
         if (found && (!best || found.cost < best.cost)) best = found
         const touchM = this.toStart ? undefined : touchesAt(request, route)
-        if (touchM !== undefined && Math.abs(touchM - target) > 100) {
+        if (touchM !== undefined && tried.every((alongM) => Math.abs(touchM - alongM) > 100)) {
           targets.unshift(touchM)
           continue
         }
