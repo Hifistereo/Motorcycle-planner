@@ -293,6 +293,24 @@ describe('asking the server for a road back', () => {
     expect(budgets.size).toBe(1)
   })
 
+  it('ends a search whose answers point at each other and cost no budget', async () => {
+    const r = new Replay(plan(routeOf(line([0, 0], [12_000, 0]))))
+    const alongM = ({ waypoints }: { waypoints: { lon: number; lat: number }[] }) =>
+      haversine(place(0, 0), [waypoints[1]!.lon, waypoints[1]!.lat])
+    // Like answers from the client's memory: the budget stays as it is. Each rides
+    // the route backwards at the place where the other one is asked for.
+    r.answer = async (req) => {
+      if (r.requests.length > 50) throw new Error('The search does not end')
+      const east = alongM(req) < 3200 ? 3600 : 2800
+      return routeOf(line([2300, 600], [east, 600], [east, 0], [east - 250, 0], [east - 250, -600]))
+    }
+    await r.drive(line([0, 0], [2000, 0], [2300, 600]))
+    for (let i = 0; i < 20; i++) await settle()
+    expect(r.requests.length).toBeGreaterThan(1)
+    expect(r.requests.length).toBeLessThan(10)
+    expect(r.view.instruction).toMatchObject({ type: 'lost-route', search: 'failed' })
+  })
+
   it('waits longer after every failure, and never less than 15 seconds', async () => {
     const times: number[] = []
     const r = await lost(async () => { times.push(r?.now ?? 0); throw new RoutingError('no', 'no-route') })
