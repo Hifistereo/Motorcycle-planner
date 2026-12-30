@@ -189,6 +189,12 @@ async function eventually(assertion) {
 const names = (page) => page.locator('.waypoints__name').allTextContents()
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const routed = (page) => page.locator('.stat').first().waitFor({ state: 'attached', timeout: 10_000 })
+/**
+ * After the first route the client asks two more, to learn whether the server
+ * honours criteria. WebKit reports requests cut off by a reload as page errors.
+ */
+const serverChecked = (page) => page.waitForFunction(() =>
+  Object.keys(sessionStorage).some((key) => key.startsWith('mp:params:')), null, { timeout: 10_000 })
 const showPanel = async (page) => {
   if (await button(page, 'Show panel').isVisible()) await button(page, 'Show panel').click()
 }
@@ -728,6 +734,7 @@ try {
       await page.touchscreen.tap(260, 300)
       await routed(page)
       const before = await page.locator('.waypoints__coords').allTextContents()
+      await serverChecked(page)
       await page.reload()
       await routed(page)
       assert.deepEqual(await page.locator('.waypoints__coords').allTextContents(), before, `after a reload, expected ${before}`)
